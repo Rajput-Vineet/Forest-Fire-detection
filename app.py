@@ -3,122 +3,233 @@
 Run:  streamlit run app.py
 
 This file only handles what the user sees and clicks. All model work is done by the
-back end in src/inference.py.
+back end in src/inference.py; the charts are defined in src/charts.py.
 """
+import base64
+import io
 import json
 import sys
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from charts import confusion_chart, line_chart  # noqa: E402
 from config import GRID_H, GRID_W, IMG_H, IMG_W, OUTPUT_DIR  # noqa: E402
 from inference import default_thresholds, draw_result, load_model, predict_image  # noqa: E402
 
 SAMPLES_DIR = ROOT / "samples"
 IMAGE_TYPES = ["png", "jpg", "jpeg", "bmp", "webp"]
-CATEGORIES = ["No fire or smoke", "Smoke only", "Fire only", "Fire and smoke"]
+TABS = {"detect": ":material/search: Detect", "batch": ":material/photo_library: Batch scan",
+        "performance": ":material/monitoring: Performance", "about": ":material/schema: How it works"}
+# Alert colours. Each is always shown together with an icon and a label.
+STATUS = {
+    "fire": ("#dc3c3d", "🔥", "FIRE DETECTED"),
+    "smoke": ("#fbb315", "⚠️", "SMOKE DETECTED"),
+    "clear": ("#0aac23", "✅", "ALL CLEAR"),
+}
 
 st.set_page_config(page_title="Forest Fire Detection", page_icon="🔥", layout="wide")
+st.markdown("<style>.block-container{padding-top:2.4rem;padding-bottom:2rem}</style>", unsafe_allow_html=True)
 
 
+# ------------------------------------------------------------------ cached loaders
 @st.cache_resource  # load the weights once, not on every click
 def get_model():
     return load_model()
 
 
 @st.cache_data
-def get_metrics():
-    file = OUTPUT_DIR / "metrics.json"
+def get_json(name):
+    file = OUTPUT_DIR / name
     return json.loads(file.read_text()) if file.exists() else None
 
 
+@st.cache_data
+def get_samples():
+    return {p.stem: p.read_bytes() for p in sorted(SAMPLES_DIR.glob("*"))
+            if p.suffix.lower().lstrip(".") in IMAGE_TYPES}
+
+
+@st.cache_data(max_entries=200, show_spinner=False)
+def analyse(image_bytes, fire_threshold, smoke_threshold, show_fire=True, show_smoke=True):
+    """Run the back end on one image. Cached, so moving between tabs or changing an
+    unrelated control does not run the model again on the same picture."""
+    image = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+    image.thumbnail((1600, 1600))  # very large photos are shrunk for display only
+    result = predict_image(model, device, image, {"fire": fire_threshold, "smoke": smoke_threshold})
+    shown = [b for b in result["boxes"] if (b["type"] == "fire" and show_fire) or (b["type"] == "smoke" and show_smoke)]
+    buffer = io.BytesIO()
+    draw_result(image, {**result, "boxes": shown}).save(buffer, format="PNG")
+    return result, buffer.getvalue()
+
+
+def status_of(result):
+    return "fire" if result["has_fire"] else "smoke" if result["has_smoke"] else "clear"
+
+
+def banner(result):
+    colour, icon, title = STATUS[status_of(result)]
+    detail = {"fire": "Flames were found in this image" + (", together with smoke." if result["has_smoke"] else "."),
+              "smoke": "No flames found, but smoke is visible. Smoke usually appears before fire can be seen.",
+              "clear": "No fire or smoke was found in this image."}[status_of(result)]
+    st.markdown(
+        f"<div style='border-left:6px solid {colour};background:{colour}26;padding:14px 18px;border-radius:8px;"
+        f"margin-bottom:12px'><div style='font-size:1.45rem;font-weight:700;letter-spacing:.02em'>{icon} {title}</div>"
+        f"<div style='opacity:.85'>{detail}</div></div>", unsafe_allow_html=True)
+
+
 model, device = get_model()
-metrics = get_metrics()
+metrics = get_json("metrics.json")
+history = get_json("history.json")
+samples = get_samples()
 defaults = default_thresholds()
+mode = "light" if st.get_option("theme.base") == "light" else "dark"   # chart colours follow the page theme
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
-    st.title("🔥 Forest Fire Detection")
-    st.write("One neural network that decides whether an image contains fire or smoke "
-             "and draws a box around each.")
-    st.subheader("Box confidence thresholds")
+    st.header(":material/tune: Detection settings")
     thresholds = {
-        "fire": st.slider("Fire", 0.05, 0.95, round(defaults["fire"], 2), 0.01,
+        "fire": st.slider("Fire box confidence", 0.05, 0.95, round(defaults["fire"], 2), 0.01,
                           help="A fire box is shown only if the model is at least this confident."),
-        "smoke": st.slider("Smoke", 0.05, 0.95, round(defaults["smoke"], 2), 0.01,
+        "smoke": st.slider("Smoke box confidence", 0.05, 0.95, round(defaults["smoke"], 2), 0.01,
                            help="A smoke box is shown only if the model is at least this confident."),
     }
-    st.caption("Lower a threshold to catch more, raise it to avoid false boxes. "
+    st.caption("Lower a value to catch more, raise it to avoid false boxes. "
                "The defaults were chosen on the validation set.")
+    show_fire = st.toggle("Draw fire boxes", value=True)
+    show_smoke = st.toggle("Draw smoke boxes", value=True)
     st.divider()
-    st.caption(f"Running on: {'GPU' if device.type == 'cuda' else 'CPU'}")
-    st.caption("Training data: D-Fire (Venâncio et al.) and UAVs-FFDB "
+    st.caption(f":material/memory: Running on {'GPU' if device.type == 'cuda' else 'CPU'}")
+    st.caption(":material/database: Trained on D-Fire (Venâncio et al.) and UAVs-FFDB "
                "(Mendeley Data, DOI 10.17632/5m98kvdkyt.2)")
 
-detect_tab, performance_tab, about_tab = st.tabs(["Detect", "Model performance", "How it works"])
+# ------------------------------------------------------------------ header
+st.title("🔥 Forest Fire Detection")
+st.markdown("One neural network that decides whether an image shows **fire** or **smoke** and marks where.  \n"
+            ":orange-badge[Classification + detection] :blue-badge[ResNet-18 backbone] "
+            ":gray-badge[Trained on 16,644 images] :gray-badge[Tested on 4,568 unseen images]")
+
+requested = st.query_params.get("tab", "detect")
+detect_tab, batch_tab, performance_tab, about_tab = st.tabs(
+    list(TABS.values()), default=TABS.get(requested, TABS["detect"]))
 
 # ------------------------------------------------------------------ detect
 with detect_tab:
-    source = st.radio("Image source", ["Upload an image", "Use a sample image"], horizontal=True)
-    image, image_name = None, None
-    if source == "Upload an image":
-        uploaded = st.file_uploader("Choose any photo, for example one downloaded from the internet",
-                                    type=IMAGE_TYPES)
-        if uploaded is not None:
-            image, image_name = Image.open(uploaded), uploaded.name
-    else:
-        samples = sorted(p for p in SAMPLES_DIR.glob("*") if p.suffix.lower().lstrip(".") in IMAGE_TYPES)
-        if samples:
-            chosen = st.selectbox("Sample (taken from the test sets, never used in training)",
-                                  samples, format_func=lambda p: p.stem.replace("_", " "))
-            image, image_name = Image.open(chosen), chosen.name
+    chooser, output = st.columns([2, 3], gap="large")
+    image_bytes, image_name = None, None
+
+    with chooser:
+        source = st.segmented_control("Image source", ["Samples", "Upload", "Camera"], default="Samples",
+                                      label_visibility="collapsed") or "Samples"
+        if source == "Upload":
+            uploaded = st.file_uploader("Upload any photo, for example one downloaded from the internet",
+                                        type=IMAGE_TYPES)
+            if uploaded is not None:
+                image_bytes, image_name = uploaded.getvalue(), uploaded.name
+        elif source == "Camera":
+            shot = st.camera_input("Point the camera at a scene or at a photo on another screen")
+            if shot is not None:
+                image_bytes, image_name = shot.getvalue(), "camera.jpg"
+        elif samples:
+            st.caption("Images from the test sets, never used in training. Pick one:")
+            names = list(samples)
+            selected = st.session_state.setdefault("sample", names[0])
+            for start in range(0, len(names), 4):
+                for column, name in zip(st.columns(4), names[start:start + 4]):
+                    column.image(samples[name], width="stretch")
+                    if column.button("Selected" if name == selected else "Select", key=f"pick_{name}",
+                                     type="primary" if name == selected else "secondary", width="stretch",
+                                     help=name.replace("_", " ")):
+                        st.session_state["sample"] = name
+                        st.rerun()
+            image_bytes, image_name = samples[selected], f"{selected}.jpg"
         else:
             st.info("No sample images found in the samples folder.")
 
-    if image is None:
-        st.info("Choose an image to run the model.")
-    else:
-        result = predict_image(model, device, image, thresholds)
-        fire_boxes = [b for b in result["boxes"] if b["type"] == "fire"]
-        smoke_boxes = [b for b in result["boxes"] if b["type"] == "smoke"]
+    with output:
+        if image_bytes is None:
+            st.info("Choose an image on the left to run the model.", icon=":material/image:")
+        else:
+            result, annotated = analyse(image_bytes, thresholds["fire"], thresholds["smoke"], show_fire, show_smoke)
+            fire_boxes = [b for b in result["boxes"] if b["type"] == "fire"]
+            smoke_boxes = [b for b in result["boxes"] if b["type"] == "smoke"]
+            banner(result)
+            st.image(annotated, width="stretch")
+            st.caption(f"{image_name} · red box = fire, blue box = smoke")
 
-        picture, details = st.columns([3, 2], gap="large")
-        with picture:
-            st.image(draw_result(image, result), caption=image_name, width="stretch")
-            st.caption("Red box = fire, blue box = smoke")
-        with details:
-            if result["has_fire"]:
-                st.error("**FIRE DETECTED**" + (" (with smoke)" if result["has_smoke"] else ""), icon="🔥")
-            elif result["has_smoke"]:
-                st.warning("**SMOKE DETECTED** — possible fire", icon="⚠️")
-            else:
-                st.success("**No fire or smoke detected**", icon="🌲")
+            st.markdown("**Whole-image probability** (classification head)")
+            fire_meter, smoke_meter = st.columns(2, gap="medium")
+            fire_meter.progress(result["fire_probability"], text=f"Fire  {result['fire_probability']:.1%}")
+            smoke_meter.progress(result["smoke_probability"], text=f"Smoke  {result['smoke_probability']:.1%}")
+            fire_tile, smoke_tile, time_tile = st.columns(3, gap="small")
+            fire_tile.metric("Fire boxes", len(fire_boxes), border=True)
+            smoke_tile.metric("Smoke boxes", len(smoke_boxes), border=True)
+            time_tile.metric("Model time", f"{result['time_ms']:.0f} ms", border=True)
 
-            first, second, third = st.columns(3)
-            first.metric("Fire boxes", len(fire_boxes))
-            second.metric("Smoke boxes", len(smoke_boxes))
-            third.metric("Inference time", f"{result['time_ms']:.0f} ms")
-
-            st.write("**Whole-image probabilities** (classification head)")
-            st.progress(result["fire_probability"], text=f"Fire: {result['fire_probability']:.1%}")
-            st.progress(result["smoke_probability"], text=f"Smoke: {result['smoke_probability']:.1%}")
-
-            if result["boxes"]:
-                st.write("**Boxes** (detection head, pixels in the original image)")
-                table = pd.DataFrame(result["boxes"])
-                table["confidence"] = table["confidence"].map("{:.1%}".format)
-                table.index = range(1, len(table) + 1)
-                st.dataframe(table, width="stretch")
-            classifier_says_fire = result["fire_probability"] > 0.5
-            if classifier_says_fire != bool(fire_boxes):
+            if (result["fire_probability"] > 0.5) != bool(fire_boxes):
                 st.info("The two heads disagree about fire: the classifier says "
-                        f"{'yes' if classifier_says_fire else 'no'} and the detector found "
+                        f"{'yes' if result['fire_probability'] > 0.5 else 'no'} and the detector found "
                         f"{len(fire_boxes)} fire box(es). The alert is raised if either one says yes.")
+            actions, details = st.columns([1, 2])
+            actions.download_button("Download result", annotated, file_name=f"{Path(image_name).stem}_result.png",
+                                    mime="image/png", icon=":material/download:", width="stretch")
+            if result["boxes"]:
+                with details.expander(f"Box details ({len(result['boxes'])})"):
+                    table = pd.DataFrame(result["boxes"])
+                    table.index = range(1, len(table) + 1)
+                    st.dataframe(table, width="stretch", column_config={
+                        "confidence": st.column_config.ProgressColumn("confidence", min_value=0, max_value=1,
+                                                                      format="percent")})
+
+# ------------------------------------------------------------------ batch scan
+with batch_tab:
+    st.subheader("Scan many images at once")
+    st.caption("For example a folder of frames from a watchtower camera or a drone flight. "
+               "Images are listed with the most likely fires first.")
+    files = st.file_uploader("Upload images", type=IMAGE_TYPES, accept_multiple_files=True, key="batch")
+    use_samples = st.toggle("No images to hand? Scan the 16 sample images", value=False)
+    batch = [(f.name, f.getvalue()) for f in files] or ([(f"{n}.jpg", b) for n, b in samples.items()] if use_samples else [])
+
+    if batch:
+        rows = []
+        progress = st.progress(0.0, text="Scanning...")
+        for i, (name, data) in enumerate(batch):
+            result, annotated = analyse(data, thresholds["fire"], thresholds["smoke"])
+            thumbnail = Image.open(io.BytesIO(annotated)).convert("RGB")
+            thumbnail.thumbnail((160, 160))
+            small = io.BytesIO()
+            thumbnail.save(small, format="JPEG", quality=80)
+            _, icon, title = STATUS[status_of(result)]
+            rows.append({"Preview": "data:image/jpeg;base64," + base64.b64encode(small.getvalue()).decode(),
+                         "Image": name, "Result": f"{icon} {title.title()}", "status": status_of(result),
+                         "Fire probability": result["fire_probability"],
+                         "Smoke probability": result["smoke_probability"],
+                         "Fire boxes": sum(b["type"] == "fire" for b in result["boxes"]),
+                         "Smoke boxes": sum(b["type"] == "smoke" for b in result["boxes"])})
+            progress.progress((i + 1) / len(batch), text=f"Scanning... {i + 1} of {len(batch)}")
+        progress.empty()
+        table = pd.DataFrame(rows).sort_values(["Fire probability", "Smoke probability"], ascending=False)
+
+        a, b, c, d = st.columns(4)
+        a.metric("Images scanned", len(table), border=True)
+        b.metric("🔥 Fire", int((table["status"] == "fire").sum()), border=True)
+        c.metric("⚠️ Smoke only", int((table["status"] == "smoke").sum()), border=True)
+        d.metric("✅ Clear", int((table["status"] == "clear").sum()), border=True)
+
+        st.dataframe(table.drop(columns="status"), hide_index=True, width="stretch", row_height=72,
+                     height=min(len(table) * 72 + 40, 1200), column_config={
+            "Preview": st.column_config.ImageColumn("Preview", width="small"),
+            "Fire probability": st.column_config.ProgressColumn(min_value=0, max_value=1, format="percent"),
+            "Smoke probability": st.column_config.ProgressColumn(min_value=0, max_value=1, format="percent")})
+        st.download_button("Download results as CSV", table.drop(columns=["Preview", "status"]).to_csv(index=False),
+                           file_name="fire_scan_results.csv", mime="text/csv", icon=":material/download:")
+    else:
+        st.info("Upload one or more images to scan them.", icon=":material/photo_library:")
 
 # ------------------------------------------------------------------ performance
 with performance_tab:
@@ -126,84 +237,141 @@ with performance_tab:
         st.info("Run `python src/evaluate.py` to produce the test-set results.")
     else:
         dfire, uav = metrics["dfire"], metrics["uav"]
-        st.subheader(f"D-Fire test set: {dfire['images']:,} varied images the model never saw")
-        a, b, c, d, e = st.columns(5)
-        a.metric("Fire yes/no accuracy", f"{dfire['fire']['accuracy']:.1%}")
-        b.metric("Smoke yes/no accuracy", f"{dfire['smoke']['accuracy']:.1%}")
-        c.metric("4-category accuracy", f"{dfire['category_accuracy']:.1%}")
-        d.metric("Fire box AP@0.5", f"{dfire['fire_boxes']['ap50']:.3f}")
-        e.metric("Smoke box AP@0.5", f"{dfire['smoke_boxes']['ap50']:.3f}")
+        which = st.segmented_control("Test set", ["Varied images (D-Fire)", "Drone images (UAVs-FFDB)"],
+                                     default="Varied images (D-Fire)", label_visibility="collapsed")
+        if which != "Drone images (UAVs-FFDB)":
+            st.subheader(f"{dfire['images']:,} varied images the model never saw")
+            a, b, c, d, e = st.columns(5)
+            a.metric("Fire yes/no accuracy", f"{dfire['fire']['accuracy']:.1%}", border=True)
+            b.metric("Smoke yes/no accuracy", f"{dfire['smoke']['accuracy']:.1%}", border=True)
+            c.metric("4-category accuracy", f"{dfire['category_accuracy']:.1%}", border=True)
+            d.metric("Fire box AP@0.5", f"{dfire['fire_boxes']['ap50']:.2f}", border=True,
+                     help="Quality of the fire boxes: 1.0 is perfect. A box is correct if it overlaps "
+                          "a true box with IoU of at least 0.5.")
+            e.metric("Smoke box AP@0.5", f"{dfire['smoke_boxes']['ap50']:.2f}", border=True)
 
-        rows = []
-        for name, question, boxes in (("Fire", dfire["fire"], dfire["fire_boxes"]),
-                                      ("Smoke", dfire["smoke"], dfire["smoke_boxes"])):
-            rows.append({"": name,
-                         "Image precision": f"{question['precision']:.1%}",
-                         "Image recall": f"{question['recall']:.1%}",
-                         "Missed images": question["missed"],
-                         "False alarms": question["false_alarms"],
-                         "Box precision": f"{boxes['precision']:.1%}",
-                         "Box recall": f"{boxes['recall']:.1%}",
-                         "Box threshold": f"{boxes['threshold']:.2f}"})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            left, right = st.columns([3, 2], gap="large")
+            with left:
+                st.markdown("**Confusion matrix** — where the classification goes right and wrong")
+                st.altair_chart(confusion_chart(dfire["confusion_matrix"], mode), width="stretch")
+            with right:
+                st.markdown("**Whole image: is there fire / smoke?**")
+                st.dataframe(pd.DataFrame([
+                    {"": name.title(), "Precision": f"{q['precision']:.1%}", "Recall": f"{q['recall']:.1%}",
+                     "Missed": q["missed"], "False alarms": q["false_alarms"]}
+                    for name, q in (("fire", dfire["fire"]), ("smoke", dfire["smoke"]))]),
+                    hide_index=True, width="stretch")
+                st.markdown("**Boxes: is each one in the right place?**")
+                st.dataframe(pd.DataFrame([
+                    {"": name.title(), "AP@0.5": f"{q['ap50']:.3f}", "Precision": f"{q['precision']:.1%}",
+                     "Recall": f"{q['recall']:.1%}", "Threshold": f"{q['threshold']:.2f}", "True boxes": q["boxes"]}
+                    for name, q in (("fire", dfire["fire_boxes"]), ("smoke", dfire["smoke_boxes"]))]),
+                    hide_index=True, width="stretch")
+                st.caption("Precision: of what the model reported, how much was right. "
+                           "Recall: of what was really there, how much it found.")
+        else:
+            st.subheader(f"{uav['images']} drone images of one forest site")
+            a, b, c, d = st.columns(4)
+            a.metric("Fire yes/no accuracy", f"{uav['fire']['accuracy']:.1%}", border=True)
+            b.metric("Missed fires", uav["fire"]["missed"], border=True)
+            c.metric("False alarms", uav["fire"]["false_alarms"], border=True)
+            d.metric("Fire box AP@0.5", f"{uav['fire_boxes']['ap50']:.2f}", border=True)
+            st.caption(f"Box precision {uav['fire_boxes']['precision']:.1%}, recall {uav['fire_boxes']['recall']:.1%}. "
+                       f"Smoke is not annotated in this dataset; on its {uav.get('no_fire_images', 0)} no-fire "
+                       f"images, smoke was wrongly reported {uav.get('smoke_false_alarms', 0)} times.")
 
-        st.subheader(f"UAVs-FFDB test set: {uav['images']} drone images of one site")
-        a, b, c, d = st.columns(4)
-        a.metric("Fire yes/no accuracy", f"{uav['fire']['accuracy']:.1%}")
-        b.metric("Missed fires", uav["fire"]["missed"])
-        c.metric("False alarms", uav["fire"]["false_alarms"])
-        d.metric("Fire box AP@0.5", f"{uav['fire_boxes']['ap50']:.3f}")
-        if "smoke_false_alarms" in uav:
-            st.caption(f"Smoke is not annotated in this dataset. On its {uav['no_fire_images']} no-fire "
-                       f"images, smoke was wrongly reported {uav['smoke_false_alarms']} times.")
-        st.caption(f"Weights from epoch {metrics['checkpoint_epoch']}. A box counts as correct "
-                   "when it overlaps a true box with IoU of at least 0.5.")
-
-        left, right = st.columns([2, 3], gap="large")
-        if (OUTPUT_DIR / "confusion_matrix.png").exists():
-            left.image(str(OUTPUT_DIR / "confusion_matrix.png"), caption="Confusion matrix", width="stretch")
-        if (OUTPUT_DIR / "training_curves.png").exists():
-            right.image(str(OUTPUT_DIR / "training_curves.png"), caption="Training history", width="stretch")
+        if history:
+            st.divider()
+            st.subheader("Training history")
+            table = pd.DataFrame(history).rename(columns={
+                "val_accuracy": "Yes/no accuracy", "val_ap_fire": "Fire box AP", "val_ap_smoke": "Smoke box AP",
+                "train_loss": "Training loss", "val_loss": "Validation loss"})
+            marker = (30.5, "fine-tuning with corrected labels") if len(table) > 30 else None
+            left, right = st.columns(2, gap="large")
+            with left:
+                st.markdown("**Validation scores after each epoch** (higher is better)")
+                st.altair_chart(line_chart(table, ["Yes/no accuracy", "Fire box AP", "Smoke box AP"], mode,
+                                           "Score", y_domain=[0, 1], marker=marker), width="stretch")
+            with right:
+                st.markdown("**Loss after each epoch** (lower is better)")
+                st.altair_chart(line_chart(table, ["Training loss", "Validation loss"], mode, "Loss",
+                                           value_format=".2f", marker=marker), width="stretch")
+            st.caption(f"The saved weights are from epoch {metrics['checkpoint_epoch']}. Validation loss rises in the "
+                       "second half while training loss keeps falling: a sign of mild overfitting, which is why only "
+                       "the best-scoring epoch is kept.")
+            with st.expander("Show the numbers as a table"):
+                st.dataframe(table.set_index("epoch").round(3), width="stretch")
         if (OUTPUT_DIR / "test_predictions.png").exists():
-            st.image(str(OUTPUT_DIR / "test_predictions.png"), caption="Examples from the test sets",
-                     width="stretch")
+            with st.expander("Example predictions on test images"):
+                st.image(str(OUTPUT_DIR / "test_predictions.png"), width="stretch")
 
 # ------------------------------------------------------------------ about
 with about_tab:
     parameters = sum(p.numel() for p in model.parameters())
+    ink, muted, fill = ("#efefef", "#9c9c9c", "#2c2c2c") if mode == "dark" else ("#191919", "#666666", "#f1f1f1")
     st.subheader("One backbone, two heads")
-    st.code(
-        "image ─► ResNet-18 backbone ─┬─► classification head ─► smoke? fire?\n"
-        "         (pretrained)        └─► detection head ──────► boxes around smoke and fire",
-        language=None)
-    st.markdown(f"""
-1. **Input.** The image is resized to {IMG_W}×{IMG_H} and its pixels scaled to 0–1.
-2. **Backbone (transfer learning).** ResNet-18, already trained on ImageNet's 1.2 million
-   everyday photos, so it starts out knowing edges, textures and shapes. It is fine-tuned
-   on fire images rather than trained from zero.
-3. **Classification head.** Averages the deepest feature map into 512 numbers and answers two
-   yes/no questions: is there smoke, is there fire. Together they give four categories.
-4. **Detection head.** Works on a {GRID_W}×{GRID_H} grid. For every cell it outputs five numbers for
-   smoke and five for fire: whether a box is centred there, where exactly, and its width and height.
-5. **Post-processing.** Cells above the confidence threshold become boxes, and non-max
-   suppression removes duplicates of the same object.
+    st.graphviz_chart(f"""
+    digraph {{
+      rankdir=LR; bgcolor="transparent"; nodesep=0.35; ranksep=0.5;
+      node [shape=box, style="rounded,filled", fillcolor="{fill}", color="{muted}", fontcolor="{ink}",
+            fontname="Segoe UI, Helvetica, sans-serif", fontsize=12, margin="0.18,0.10"];
+      edge [color="{muted}", fontcolor="{muted}", fontname="Segoe UI, Helvetica, sans-serif", fontsize=10];
+      image [label="Image\\nresized to {IMG_W}×{IMG_H}"];
+      backbone [label="ResNet-18 backbone\\n(pretrained on ImageNet)"];
+      classifier [label="Classification head"];
+      detector [label="Detection head\\n{GRID_W}×{GRID_H} grid"];
+      answer [label="Smoke?  Fire?", color="#f47230", penwidth=2];
+      boxes [label="Boxes around\\nsmoke and fire", color="#f47230", penwidth=2];
+      image -> backbone;
+      backbone -> classifier [label="deep features"];
+      backbone -> detector [label="detailed + deep features"];
+      classifier -> answer;
+      detector -> boxes [label="threshold + NMS"];
+    }}""", width="stretch")
 
-The model has **{parameters:,} parameters**.
-""")
-    st.subheader("Training data")
-    st.dataframe(pd.DataFrame([
-        {"Dataset": "D-Fire", "Images": "21,527", "Annotated": "fire and smoke boxes",
-         "What it shows": "surveillance cameras, web photos, wildfire camera networks"},
-        {"Dataset": "UAVs-FFDB", "Images": "1,643", "Annotated": "fire boxes",
-         "What it shows": "one forest clearing filmed from a drone, day and evening"},
-    ]), hide_index=True, width="stretch")
+    steps = [
+        ("1 · Input", f"The image is resized to {IMG_W}×{IMG_H} and its pixels are scaled to 0–1."),
+        ("2 · Backbone", "ResNet-18, already trained on 1.2 million everyday photos (transfer learning), "
+                         "is fine-tuned on fire images."),
+        ("3 · Classification head", "Averages the deepest features into 512 numbers and answers two yes/no "
+                                    "questions: smoke? fire?"),
+        ("4 · Detection head", f"For each of the {GRID_W * GRID_H} grid cells: is a box centred here, where "
+                               "exactly, and how big. Once for smoke, once for fire."),
+        ("5 · Post-processing", "Confident cells become boxes; non-max suppression removes duplicates of "
+                                "the same object."),
+    ]
+    for column, (title, text) in zip(st.columns(len(steps)), steps):
+        with column.container(border=True, height=200):
+            st.markdown(f"**{title}**")
+            st.caption(text)
+    st.caption(f"The model has {parameters:,} parameters.")
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.subheader("Training data")
+        st.dataframe(pd.DataFrame([
+            {"Dataset": "D-Fire", "Images": "21,527", "Labels": "fire and smoke boxes",
+             "Shows": "surveillance cameras, web photos, wildfire camera networks"},
+            {"Dataset": "UAVs-FFDB", "Images": "1,643", "Labels": "fire boxes",
+             "Shows": "one forest clearing filmed from a drone"},
+        ]), hide_index=True, width="stretch")
+        st.caption("70% of the images train the model, 15% choose the best epoch and the thresholds, "
+                   "and the last 15% are used once, for the reported results.")
+    with right:
+        st.subheader("From version 1 to version 2")
+        st.dataframe(pd.DataFrame([
+            {"": "Backbone", "Version 1": "small CNN from scratch", "Version 2": "pretrained ResNet-18"},
+            {"": "Training images", "Version 1": "1,137 (one site)", "Version 2": "16,644 (many sites)"},
+            {"": "Finds", "Version 1": "fire", "Version 2": "fire and smoke"},
+            {"": "Drone test set", "Version 1": "100% accuracy", "Version 2": "100% accuracy"},
+            {"": "Internet photos", "Version 1": "missed a wildfire", "Version 2": "detected in our checks"},
+        ]), hide_index=True, width="stretch")
+        st.caption("Version 1 scored 100% on its own test set and then missed a wildfire photo from the "
+                   "internet, because it had only ever seen one place. Varied data and transfer learning fixed that.")
+
+    st.subheader("Limitations")
     st.markdown("""
-- **Why two datasets.** A model trained on the drone images alone scored 100% on its own test
-  set but failed on photos from the internet, because it had only ever seen one place.
-  Adding a large, varied dataset is what makes it generalise.
-- **Honest evaluation.** Test images are never used in training, and the confidence thresholds
-  are chosen on a separate validation set.
-- **Limitation.** No model is right on every photo. Things that look like fire or smoke
-  (sunsets, fog, clouds, orange lights) can still cause false alarms, and very small or
-  distant fires can be missed.
+- No model is right on every photo. Sunsets, fog, clouds and orange lights can cause false alarms.
+- Very small or distant flames can be missed, and nearby flames are sometimes merged into one box.
+- It analyses single images. It does not track a fire over time or estimate its size.
 """)

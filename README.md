@@ -34,7 +34,19 @@ streamlit run app.py     # opens http://localhost:8501
 - **Front end:** `app.py` (Streamlit). It handles the page, the upload, the sliders and the display.
 - **Back end:** `src/inference.py`. It loads the trained weights, runs the model and draws the boxes. The front end calls it; the command-line tool `src/predict.py` calls the same functions.
 
-The dashboard has three tabs: **Detect** (upload any image or pick a test sample), **Model performance** (test-set metrics and figures) and **How it works**.
+- **Charts:** `src/charts.py` (Altair). The interactive confusion matrix and training-history charts.
+- **Look:** `.streamlit/config.toml` sets the dark theme and the accent colour.
+
+The dashboard has four tabs:
+
+| Tab | What it does |
+|---|---|
+| **Detect** | Pick a sample, upload a photo or use the webcam. Shows an alert banner, the image with boxes, the fire and smoke probabilities, and a button to download the result. |
+| **Batch scan** | Upload many images at once. Lists them with the most likely fires first and exports the results as CSV. |
+| **Performance** | Test-set results for each dataset, an interactive confusion matrix and the training history. |
+| **How it works** | The architecture diagram, the pipeline step by step, the data and the limitations. |
+
+The sidebar holds the two box-confidence thresholds and switches to hide fire or smoke boxes.
 
 It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever a new commit is pushed to GitHub.
 
@@ -52,6 +64,7 @@ It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever
 | `src/evaluate.py` | Test-set metrics, confusion matrix, example predictions. |
 | `src/inference.py` | Back end: load the model, predict one image, draw the result. |
 | `src/predict.py` | Runs the trained model on new images from the terminal. |
+| `src/charts.py` | The dashboard's interactive charts. |
 | `app.py` | Front end: the Streamlit dashboard. |
 
 ## How it works

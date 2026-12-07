@@ -1,0 +1,11 @@
+# Look of the dashboard: dark surfaces with a fire-orange accent.
+[theme]
+base = "dark"
+primaryColor = "#f47230"
+backgroundColor = "#191919"
+secondaryBackgroundColor = "#242424"
+textColor = "#efefef"
+baseRadius = "medium"
+
+[browser]
+gatherUsageStats = false
