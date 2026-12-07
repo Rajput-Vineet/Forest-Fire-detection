@@ -1,11 +1,12 @@
 # The first line makes the hosting server install the small CPU-only build of PyTorch.
 # For GPU training on your own machine, install torch from
 # https://download.pytorch.org/whl/cu124 instead (already done in the local environment).
+# torch is not pinned to one version: the server picks the build that matches its Python.
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.6.0
+torch>=2.6
 numpy
 pillow>=10.1
 pandas
 matplotlib
 scikit-learn
-streamlit==1.68.0
+streamlit>=1.50
