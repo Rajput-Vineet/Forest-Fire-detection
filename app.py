@@ -6,6 +6,7 @@ This file only handles what the user sees and clicks. All model work is done by 
 back end in src/inference.py; the charts are defined in src/charts.py.
 """
 import base64
+import hashlib
 import io
 import json
 import sys
@@ -34,7 +35,12 @@ STATUS = {
 }
 
 st.set_page_config(page_title="Forest Fire Detection", page_icon="🔥", layout="wide")
-st.markdown("<style>.block-container{padding-top:2.4rem;padding-bottom:2rem}</style>", unsafe_allow_html=True)
+st.markdown("""<style>
+.block-container{padding-top:2.4rem;padding-bottom:2rem}
+/* Sidebar: remove the empty band at the top and tighten the spacing between cards. */
+[data-testid="stSidebarHeader"]{height:2.2rem;min-height:2.2rem;padding-top:.4rem;padding-bottom:0}
+[data-testid="stSidebarUserContent"]{padding-top:0}
+</style>""", unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ cached loaders
@@ -91,22 +97,43 @@ defaults = default_thresholds()
 mode = "light" if st.get_option("theme.base") == "light" else "dark"   # chart colours follow the page theme
 
 # ------------------------------------------------------------------ sidebar
+def reset_thresholds():
+    st.session_state["fire_threshold"] = round(defaults["fire"], 2)
+    st.session_state["smoke_threshold"] = round(defaults["smoke"], 2)
+
+
 with st.sidebar:
-    st.header(":material/tune: Detection settings")
-    thresholds = {
-        "fire": st.slider("Fire box confidence", 0.05, 0.95, round(defaults["fire"], 2), 0.01,
-                          help="A fire box is shown only if the model is at least this confident."),
-        "smoke": st.slider("Smoke box confidence", 0.05, 0.95, round(defaults["smoke"], 2), 0.01,
-                           help="A smoke box is shown only if the model is at least this confident."),
-    }
-    st.caption("Lower a value to catch more, raise it to avoid false boxes. "
-               "The defaults were chosen on the validation set.")
-    show_fire = st.toggle("Draw fire boxes", value=True)
-    show_smoke = st.toggle("Draw smoke boxes", value=True)
-    st.divider()
-    st.caption(f":material/memory: Running on {'GPU' if device.type == 'cuda' else 'CPU'}")
-    st.caption(":material/database: Trained on D-Fire (Venâncio et al.) and UAVs-FFDB "
-               "(Mendeley Data, DOI 10.17632/5m98kvdkyt.2)")
+    st.markdown("### 🔥 Control panel")
+
+    with st.container(border=True):
+        st.markdown("**:material/tune: Confidence thresholds**")
+        thresholds = {
+            "fire": st.slider("Fire", 0.05, 0.95, round(defaults["fire"], 2), 0.01, key="fire_threshold",
+                              help="A fire box is shown only if the model is at least this confident. "
+                                   "Lower it to catch more fires, raise it to avoid false boxes."),
+            "smoke": st.slider("Smoke", 0.05, 0.95, round(defaults["smoke"], 2), 0.01, key="smoke_threshold",
+                               help="A smoke box is shown only if the model is at least this confident. "
+                                    "Lower it to catch more smoke, raise it to avoid false boxes."),
+        }
+        st.button("Reset to defaults", on_click=reset_thresholds, icon=":material/restart_alt:", width="stretch",
+                  help="The defaults were chosen on the validation set.")
+
+    with st.container(border=True):
+        st.markdown("**:material/visibility: Show on the image**")
+        show_fire = st.toggle("Fire boxes (red)", value=True)
+        show_smoke = st.toggle("Smoke boxes (blue)", value=True)
+
+    with st.container(border=True):
+        st.markdown("**:material/info: System**")
+        for label, value in (("Device", "GPU" if device.type == "cuda" else "CPU"),
+                             ("Model", "ResNet-18"),
+                             ("Input size", f"{IMG_W} × {IMG_H}"),
+                             ("Weights", f"epoch {metrics['checkpoint_epoch']}" if metrics else "not evaluated")):
+            name, content = st.columns([2, 3])
+            name.caption(label)
+            content.caption(f"**{value}**")
+
+    st.caption("Trained on D-Fire (Venâncio et al.) and UAVs-FFDB (Mendeley Data, DOI 10.17632/5m98kvdkyt.2).")
 
 # ------------------------------------------------------------------ header
 st.title("🔥 Forest Fire Detection")
@@ -122,19 +149,28 @@ detect_tab, batch_tab, performance_tab, about_tab = st.tabs(
 with detect_tab:
     chooser, output = st.columns([2, 3], gap="large")
     image_bytes, image_name = None, None
+    scan_requested = True   # samples are scanned as soon as one is selected
 
     with chooser:
         source = st.segmented_control("Image source", ["Samples", "Upload", "Camera"], default="Samples",
                                       label_visibility="collapsed") or "Samples"
-        if source == "Upload":
-            uploaded = st.file_uploader("Upload any photo, for example one downloaded from the internet",
-                                        type=IMAGE_TYPES)
-            if uploaded is not None:
-                image_bytes, image_name = uploaded.getvalue(), uploaded.name
-        elif source == "Camera":
-            shot = st.camera_input("Point the camera at a scene or at a photo on another screen")
-            if shot is not None:
-                image_bytes, image_name = shot.getvalue(), "camera.jpg"
+        if source in ("Upload", "Camera"):
+            if source == "Upload":
+                chosen = st.file_uploader("Upload any photo, for example one downloaded from the internet",
+                                          type=IMAGE_TYPES)
+            else:
+                chosen = st.camera_input("Point the camera at a scene or at a photo on another screen")
+            if chosen is not None:
+                image_bytes = chosen.getvalue()
+                image_name = chosen.name if source == "Upload" else "camera.jpg"
+                # An uploaded or captured image is only analysed after the button is pressed.
+                # We remember WHICH image was scanned, so a new upload needs a new press.
+                image_id = hashlib.sha1(image_bytes).hexdigest()
+                if st.button("Run scan", type="primary", icon=":material/search:", width="stretch"):
+                    st.session_state["scanned_image"] = image_id
+                scan_requested = st.session_state.get("scanned_image") == image_id
+                if scan_requested:
+                    st.caption(":material/check_circle: Scan complete. Upload another image to scan again.")
         elif samples:
             st.caption("Images from the test sets, never used in training. Pick one:")
             names = list(samples)
@@ -154,8 +190,13 @@ with detect_tab:
     with output:
         if image_bytes is None:
             st.info("Choose an image on the left to run the model.", icon=":material/image:")
+        elif not scan_requested:
+            st.info("Image ready. Press **Run scan** to analyse it.", icon=":material/hourglass_empty:")
+            st.image(image_bytes, width="stretch")
+            st.caption(f"{image_name} · not scanned yet")
         else:
-            result, annotated = analyse(image_bytes, thresholds["fire"], thresholds["smoke"], show_fire, show_smoke)
+            with st.spinner("Scanning the image..."):
+                result, annotated = analyse(image_bytes, thresholds["fire"], thresholds["smoke"], show_fire, show_smoke)
             fire_boxes = [b for b in result["boxes"] if b["type"] == "fire"]
             smoke_boxes = [b for b in result["boxes"] if b["type"] == "smoke"]
             banner(result)
@@ -195,7 +236,17 @@ with batch_tab:
     use_samples = st.toggle("No images to hand? Scan the 16 sample images", value=False)
     batch = [(f.name, f.getvalue()) for f in files] or ([(f"{n}.jpg", b) for n, b in samples.items()] if use_samples else [])
 
+    # Like the single-image scan, the batch only runs after the button is pressed, and
+    # a different set of images needs a new press.
+    batch_id = hashlib.sha1("".join(f"{name}{len(data)}" for name, data in batch).encode()).hexdigest()
     if batch:
+        if st.button(f"Run scan on {len(batch)} image{'s' if len(batch) != 1 else ''}", type="primary",
+                     icon=":material/search:"):
+            st.session_state["scanned_batch"] = batch_id
+    if batch and st.session_state.get("scanned_batch") != batch_id:
+        st.info(f"{len(batch)} image{'s' if len(batch) != 1 else ''} ready. Press **Run scan** to analyse them.",
+                icon=":material/hourglass_empty:")
+    elif batch:
         rows = []
         progress = st.progress(0.0, text="Scanning...")
         for i, (name, data) in enumerate(batch):

@@ -46,7 +46,7 @@ The dashboard has four tabs:
 | **Performance** | Test-set results for each dataset, an interactive confusion matrix and the training history. |
 | **How it works** | The architecture diagram, the pipeline step by step, the data and the limitations. |
 
-The sidebar holds the two box-confidence thresholds and switches to hide fire or smoke boxes.
+An uploaded or captured image is analysed only after **Run scan** is pressed; picking a sample scans it straight away. The sidebar holds the two box-confidence thresholds (with a reset button), switches to hide fire or smoke boxes, and the system details.
 
 It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever a new commit is pushed to GitHub.
 
