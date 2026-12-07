@@ -67,7 +67,7 @@ def get_samples():
 
 
 @st.cache_data(max_entries=200, show_spinner=False)
-def analyse(image_bytes, fire_threshold, smoke_threshold, show_fire=True, show_smoke=True, show_areas=True):
+def analyse(image_bytes, fire_threshold, smoke_threshold, show_fire=True, show_smoke=True):
     """Run the back end on one image. Cached, so moving between tabs or changing an
     unrelated control does not run the model again on the same picture."""
     image = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
@@ -75,7 +75,7 @@ def analyse(image_bytes, fire_threshold, smoke_threshold, show_fire=True, show_s
     result = predict_image(model, device, image, {"fire": fire_threshold, "smoke": smoke_threshold})
     shown = [b for b in result["boxes"] if (b["type"] == "fire" and show_fire) or (b["type"] == "smoke" and show_smoke)]
     buffer = io.BytesIO()
-    draw_result(image, {**result, "boxes": shown}, show_areas).save(buffer, format="PNG")
+    draw_result(image, {**result, "boxes": shown}).save(buffer, format="PNG")
     return result, buffer.getvalue()
 
 
@@ -127,11 +127,6 @@ with st.sidebar:
         st.markdown("**:material/visibility: Show on the image**")
         show_fire = st.toggle("Fire boxes (red)", value=True)
         show_smoke = st.toggle("Smoke boxes (blue)", value=True)
-        show_areas = st.toggle("Fire and smoke areas", value=True,
-                               help="Shades the part of the image where the classifier saw fire (red) or smoke "
-                                    "(blue). Boxes mark fires the detector can treat as single objects; a fire "
-                                    "that fills the picture gets few boxes, and the shaded area shows its extent. "
-                                    "The outline is approximate.")
 
     with st.container(border=True):
         st.markdown("**:material/info: System**")
@@ -207,17 +202,13 @@ with detect_tab:
                 st.caption(f"{image_name} · not scanned yet")
         else:
             with st.spinner("Scanning the image..."):
-                result, annotated = analyse(image_bytes, thresholds["fire"], thresholds["smoke"], show_fire, show_smoke,
-                                            show_areas)
+                result, annotated = analyse(image_bytes, thresholds["fire"], thresholds["smoke"], show_fire, show_smoke)
             fire_boxes = [b for b in result["boxes"] if b["type"] == "fire"]
             smoke_boxes = [b for b in result["boxes"] if b["type"] == "smoke"]
             banner(result)
             with st.container(key="scan_image"):
                 st.image(annotated, width="stretch")
-                st.caption(f"{image_name} · red = fire, blue = smoke · box = detector, shaded area = classifier")
-                if show_areas and result["area_share"]:
-                    st.caption(" · ".join(f"{name.capitalize()} area ≈ {share:.0%} of the image"
-                                          for name, share in sorted(result["area_share"].items())))
+                st.caption(f"{image_name} · red box = fire, blue box = smoke")
 
             st.markdown("**Whole-image probability** (classification head)")
             fire_meter, smoke_meter = st.columns(2, gap="medium")

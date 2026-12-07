@@ -81,8 +81,6 @@ It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever
 
 **After the network.** Cells with objectness above a threshold become boxes; non-max suppression removes duplicates of the same object.
 
-**Fire and smoke areas.** The detector draws boxes around fires it can treat as single objects. A wall of flame that fills the picture has no clear centre or edges, so it gets few boxes even though the classifier is certain. For that case the dashboard also shades the area the classifier reacted to (a class activation map): the classifier is an average over 9 x 12 cells followed by one linear layer, so applying that layer to each cell separately gives each cell's own vote for fire and for smoke. Cells with at least 40% of the strongest vote are shaded. The outline is approximate (each cell covers 32 x 32 pixels) and is not part of the reported detection scores.
-
 ## Decisions worth explaining
 
 - **Why a second dataset and a pretrained backbone.** The first version was a small CNN trained from scratch on the drone images alone. It scored 100% classification accuracy on its own test set and then failed on a wildfire photo from the internet: it had only ever seen one clearing with small campfires. Varied data and a pretrained backbone are the two standard remedies. (That first version is in the git history.)
