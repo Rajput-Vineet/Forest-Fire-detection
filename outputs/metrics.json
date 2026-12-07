@@ -1,0 +1,64 @@
+{
+ "test_images": 270,
+ "accuracy": 1.0,
+ "fire_vs_no_fire_accuracy": 1.0,
+ "missed_fires": 0,
+ "false_alarms": 0,
+ "per_class": {
+  "pre_evening_forest": {
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1-score": 1.0,
+   "support": 40.0
+  },
+  "evening_forest": {
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1-score": 1.0,
+   "support": 50.0
+  },
+  "pre_evening_fire": {
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1-score": 1.0,
+   "support": 120.0
+  },
+  "evening_fire": {
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1-score": 1.0,
+   "support": 60.0
+  }
+ },
+ "confusion_matrix": [
+  [
+   40,
+   0,
+   0,
+   0
+  ],
+  [
+   0,
+   50,
+   0,
+   0
+  ],
+  [
+   0,
+   0,
+   120,
+   0
+  ],
+  [
+   0,
+   0,
+   0,
+   60
+  ]
+ ],
+ "detection_ap50": 0.9094465837650918,
+ "conf_threshold": 0.40667709708213806,
+ "box_precision": 0.9504504504504504,
+ "box_recall": 0.9547511312217195,
+ "checkpoint_epoch": 54
+}

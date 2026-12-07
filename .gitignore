@@ -1,0 +1,5 @@
+# The dataset is 1.3 GB and is downloaded separately; the hosted app does not need it.
+dataset/
+outputs/predictions/
+__pycache__/
+*.pyc
