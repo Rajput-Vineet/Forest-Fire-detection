@@ -35,7 +35,7 @@ streamlit run app.py     # opens http://localhost:8501
 - **Back end:** `src/inference.py`. It loads the trained weights, runs the model and draws the boxes. The front end calls it; the command-line tool `src/predict.py` calls the same functions.
 
 - **Charts:** `src/charts.py` (Altair). The interactive confusion matrix and training-history charts.
-- **Look:** `.streamlit/config.toml` sets the dark theme and the accent colour.
+- **Look:** `.streamlit/config.toml` sets the colours, the Inter font and the corner radius; a short block of CSS at the top of `app.py` does the rest. The style is deliberately minimal: a near-black page, soft white text, thin grey borders, and colour only for the fire / smoke / clear status.
 
 The dashboard has four tabs:
 
@@ -46,7 +46,7 @@ The dashboard has four tabs:
 | **Performance** | Test-set results for each dataset, an interactive confusion matrix and the training history. |
 | **How it works** | The architecture diagram, the pipeline step by step, the data and the limitations. |
 
-An uploaded or captured image is analysed only after **Run scan** is pressed; picking a sample scans it straight away. The sidebar holds the two box-confidence thresholds (with a reset button), switches to hide fire or smoke boxes, and the system details.
+An uploaded or captured image is analysed only after **Run scan** is pressed; picking a sample scans it straight away. The **Settings** button at the top right holds the two box-confidence thresholds (with a reset button) and switches to hide fire or smoke boxes. The system details are at the bottom of the **How it works** tab.
 
 It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever a new commit is pushed to GitHub.
 

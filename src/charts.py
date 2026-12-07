@@ -13,7 +13,7 @@ PALETTE = {
     "light": {"series": ["#257de0", "#f47230", "#00b894"], "ink": "#191919", "muted": "#666666",
               "grid": "#e7e7e7", "surface": "#ffffff", "ramp": ["#cce3fd", "#0e3d7e"]},
     "dark": {"series": ["#338ced", "#e76624", "#00a888"], "ink": "#efefef", "muted": "#9c9c9c",
-             "grid": "#303030", "surface": "#191919", "ramp": ["#0e3d7e", "#84b9f3"]},
+             "grid": "#262626", "surface": "#0a0a0a", "ramp": ["#0e3d7e", "#84b9f3"]},
 }
 CATEGORIES = ["Nothing", "Smoke only", "Fire only", "Fire + smoke"]
 

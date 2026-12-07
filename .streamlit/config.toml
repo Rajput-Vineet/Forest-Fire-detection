@@ -1,11 +1,20 @@
-# Look of the dashboard: dark surfaces with a fire-orange accent.
+# Look of the dashboard. Minimal and monochrome: a near-black page, soft white text,
+# thin grey borders and the Inter font. Colour is kept for the fire / smoke / clear status.
 [theme]
 base = "dark"
-primaryColor = "#f47230"
-backgroundColor = "#191919"
-secondaryBackgroundColor = "#242424"
-textColor = "#efefef"
-baseRadius = "medium"
+primaryColor = "#ededed"
+backgroundColor = "#0a0a0a"
+secondaryBackgroundColor = "#171717"
+textColor = "#ededed"
+borderColor = "#262626"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+baseFontSize = 15
+headingFontSizes = ["2rem", "1.35rem", "1.1rem"]
+headingFontWeights = [600, 600, 600]
+metricValueFontSize = "1.7rem"
+metricValueFontWeight = 500
+baseRadius = "0.5rem"
+showWidgetBorder = true
 
 [browser]
 gatherUsageStats = false
