@@ -3,42 +3,53 @@ from pathlib import Path
 
 # ---------------------------------------------------------------- paths
 ROOT = Path(__file__).resolve().parent.parent
-RAW_IMAGES = ROOT / "dataset" / "raw" / "images"
-RAW_ANNOTATIONS = ROOT / "dataset" / "raw" / "annotations"
-SPLIT_FILE = ROOT / "dataset" / "splits.json"
 OUTPUT_DIR = ROOT / "outputs"
 CHECKPOINT = OUTPUT_DIR / "best_model.pt"
+SPLIT_FILE = ROOT / "dataset" / "splits.json"
 
-# ---------------------------------------------------------------- classes
-# The folder names under dataset/raw/images, in the order used as class ids 0..3.
-CLASSES = ["pre_evening_forest", "evening_forest", "pre_evening_fire", "evening_fire"]
-FIRE_CLASS_IDS = {2, 3}  # the two classes that contain fire
+# Dataset 1: UAVs-FFDB (one site, filmed from a drone, fire boxes only).
+UAV_IMAGES = ROOT / "dataset" / "raw" / "images"
+UAV_ANNOTATIONS = ROOT / "dataset" / "raw" / "annotations"
+UAV_FIRE_FOLDERS = {"pre_evening_fire", "evening_fire"}
+
+# Dataset 2: D-Fire (21,500 varied images, fire and smoke boxes). It is large, so it
+# lives outside the project folder, in <your user folder>/datasets.
+DATA_HOME = Path.home() / "datasets"
+DFIRE_DIR = DATA_HOME / "dfire" / "extracted"
+# Every image from both datasets is resized once and stored here as a small JPEG.
+CACHE_DIR = DATA_HOME / "fire_cache"
+
+# ---------------------------------------------------------------- what the model looks for
+# The ids match the D-Fire label files: 0 = smoke, 1 = fire.
+OBJECTS = ["smoke", "fire"]
+SMOKE, FIRE = 0, 1
 
 # ---------------------------------------------------------------- image / grid
-# Every image is resized to 384x288 (the same 4:3 shape as the 640x480 originals).
+# Every image is resized to 384x288.
 IMG_W, IMG_H = 384, 288
-# The backbone halves the image 4 times (2*2*2*2 = 16), so the detection head
-# sees a grid of 24 x 18 cells. Each cell is responsible for one 16x16 pixel patch.
+# The detection head works on a grid of 24 x 18 cells; each cell covers 16x16 pixels.
 STRIDE = 16
 GRID_W, GRID_H = IMG_W // STRIDE, IMG_H // STRIDE
 
-# ---------------------------------------------------------------- data split
+# ---------------------------------------------------------------- UAV data split
 SEED = 42
 BLOCK_SIZE = 10          # consecutive frames kept together in one split
 TRAIN_FRACTION = 0.70
 VAL_FRACTION = 0.15      # the remaining 0.15 is the test set
 
 # ---------------------------------------------------------------- training
-EPOCHS = 60
-BATCH_SIZE = 16
-LEARNING_RATE = 1e-3
+EPOCHS = 30
+BATCH_SIZE = 32
+LR_HEADS = 1e-3          # the new layers start from random values, so they learn fast
+LR_BACKBONE = 2e-4       # the pretrained layers are already good, so they change slowly
 WEIGHT_DECAY = 1e-4
+WORKERS = 4              # background processes that load and augment images
 
 # ---------------------------------------------------------------- loss weights
-LAMBDA_BOX = 5.0     # box-coordinate errors matter more than objectness errors
-LAMBDA_NOOBJ = 0.5   # empty cells vastly outnumber fire cells, so down-weight them
+LAMBDA_BOX = 2.0     # weight of the box-overlap loss
+LAMBDA_NOOBJ = 0.5   # empty cells vastly outnumber object cells, so down-weight them
 
 # ---------------------------------------------------------------- detection
-CONF_THRESHOLD = 0.5   # default score a box needs to be shown
+CONF_THRESHOLD = 0.4   # default score a box needs to be shown
 NMS_IOU = 0.45         # boxes overlapping more than this are treated as duplicates
 MATCH_IOU = 0.5        # a prediction counts as correct if IoU with a true box >= 0.5

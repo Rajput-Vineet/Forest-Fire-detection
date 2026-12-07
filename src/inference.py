@@ -1,17 +1,20 @@
 """The back end: everything needed to go from an image to a result.
 
 Both the dashboard (app.py) and the command-line tool (predict.py) call these
-three functions, so there is exactly one place where prediction happens.
+functions, so there is exactly one place where prediction happens.
 """
+import json
 import time
 
 import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
 
-from config import CHECKPOINT, CLASSES, FIRE_CLASS_IDS, IMG_H, IMG_W
+from config import CHECKPOINT, CONF_THRESHOLD, FIRE, IMG_H, IMG_W, OBJECTS, OUTPUT_DIR, SMOKE
 from model import FireNet
 from utils import decode
+
+BOX_COLOURS = {"fire": (230, 30, 30), "smoke": (30, 130, 255)}
 
 
 def load_model():
@@ -25,12 +28,21 @@ def load_model():
     return model, device
 
 
-def predict_image(model, device, image, conf_threshold):
+def default_thresholds():
+    """The box-confidence thresholds chosen on the validation set by evaluate.py."""
+    file = OUTPUT_DIR / "metrics.json"
+    saved = json.loads(file.read_text()).get("thresholds") if file.exists() else None
+    return saved or {name: CONF_THRESHOLD for name in OBJECTS}
+
+
+def predict_image(model, device, image, thresholds=None):
     """Run one PIL image through the model.
 
-    Returns a dictionary with the predicted class, the probability of every class,
-    and the fire boxes in pixel coordinates of the ORIGINAL image.
+    thresholds: {"smoke": 0.4, "fire": 0.4}, the minimum confidence for a box to count.
+    Returns a dictionary with the fire and smoke probabilities for the whole image and
+    the boxes in pixel coordinates of the ORIGINAL image.
     """
+    thresholds = thresholds or default_thresholds()
     image = image.convert("RGB")
     # Same preprocessing as in training: resize to 384x288, scale pixels to 0..1.
     resized = np.array(image.resize((IMG_W, IMG_H), Image.BILINEAR))
@@ -41,38 +53,45 @@ def predict_image(model, device, image, conf_threshold):
         class_scores, grid = model(tensor)
     elapsed_ms = (time.perf_counter() - start) * 1000
 
-    probabilities = torch.softmax(class_scores[0], dim=0).cpu().numpy()
-    class_id = int(probabilities.argmax())
-
+    probabilities = torch.sigmoid(class_scores[0]).cpu().numpy()
     # Boxes come out in 0..1, so multiply by the original width and height.
     width, height = image.size
-    boxes = [{"x1": round(x1 * width), "y1": round(y1 * height),
-              "x2": round(x2 * width), "y2": round(y2 * height), "confidence": float(score)}
-             for x1, y1, x2, y2, score in decode(grid, conf_threshold)[0]]
+    detections = decode(grid, [thresholds[name] for name in OBJECTS])[0]
+    boxes = [{"type": OBJECTS[int(class_id)], "confidence": float(score),
+              "x1": round(x1 * width), "y1": round(y1 * height),
+              "x2": round(x2 * width), "y2": round(y2 * height)}
+             for x1, y1, x2, y2, score, class_id in detections]
+    boxes.sort(key=lambda box: -box["confidence"])
 
+    # An image counts as containing fire if EITHER head says so: the classifier is
+    # confident, or the detector found at least one fire box. Same for smoke.
+    has_fire = bool(probabilities[FIRE] > 0.5 or any(b["type"] == "fire" for b in boxes))
+    has_smoke = bool(probabilities[SMOKE] > 0.5 or any(b["type"] == "smoke" for b in boxes))
     return {
-        "class_id": class_id,
-        "class_name": CLASSES[class_id],
-        "confidence": float(probabilities[class_id]),
-        "probabilities": {name: float(p) for name, p in zip(CLASSES, probabilities)},
-        "is_fire": class_id in FIRE_CLASS_IDS,
+        "fire_probability": float(probabilities[FIRE]),
+        "smoke_probability": float(probabilities[SMOKE]),
+        "has_fire": has_fire,
+        "has_smoke": has_smoke,
+        "verdict": ("fire and smoke" if has_fire and has_smoke else "fire" if has_fire else
+                    "smoke" if has_smoke else "no fire or smoke"),
         "boxes": boxes,
         "time_ms": elapsed_ms,
     }
 
 
 def draw_result(image, result):
-    """Return a copy of the image with the fire boxes drawn on it."""
+    """Return a copy of the image with the boxes drawn on it (red = fire, blue = smoke)."""
     annotated = image.convert("RGB").copy()
     draw = ImageDraw.Draw(annotated)
     line = max(2, annotated.width // 200)
     font = ImageFont.load_default(size=max(12, annotated.width // 40))
-    for box in result["boxes"]:
-        draw.rectangle([box["x1"], box["y1"], box["x2"], box["y2"]], outline="red", width=line)
-        label = f"fire {box['confidence']:.0%}"
+    for box in sorted(result["boxes"], key=lambda b: b["type"] == "fire"):  # fire drawn on top
+        colour = BOX_COLOURS[box["type"]]
+        draw.rectangle([box["x1"], box["y1"], box["x2"], box["y2"]], outline=colour, width=line)
+        label = f"{box['type']} {box['confidence']:.0%}"
         text_box = draw.textbbox((box["x1"], box["y1"]), label, font=font, anchor="lb")
-        if text_box[1] < 0:  # no room above the box, so put the label below it
-            text_box = draw.textbbox((box["x1"], box["y2"]), label, font=font, anchor="lt")
-        draw.rectangle(text_box, fill="red")
+        if text_box[1] < 0:  # no room above the box, so put the label inside its top edge
+            text_box = draw.textbbox((box["x1"], box["y1"]), label, font=font, anchor="lt")
+        draw.rectangle(text_box, fill=colour)
         draw.text((text_box[0], text_box[1]), label, fill="white", font=font, anchor="lt")
     return annotated

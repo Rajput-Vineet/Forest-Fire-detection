@@ -2,7 +2,7 @@
 import numpy as np
 import torch
 
-from config import GRID_H, GRID_W, MATCH_IOU, NMS_IOU
+from config import GRID_H, GRID_W, MATCH_IOU, NMS_IOU, OBJECTS
 
 
 def iou(box, boxes):
@@ -19,7 +19,7 @@ def iou(box, boxes):
 
 
 def non_max_suppression(detections, iou_threshold=NMS_IOU):
-    """Neighbouring cells often report the same fire. Keep the most confident box
+    """Neighbouring cells often report the same object. Keep the most confident box
     and delete the others that overlap it; repeat with what is left."""
     detections = detections[np.argsort(-detections[:, 4])]
     kept = []
@@ -29,28 +29,42 @@ def non_max_suppression(detections, iou_threshold=NMS_IOU):
         detections = detections[1:]
         if len(detections):
             detections = detections[iou(best[:4], detections[:, :4]) < iou_threshold]
-    return np.array(kept).reshape(-1, 5)
+    return np.array(kept).reshape(-1, 6)
 
 
 def decode(grid, conf_threshold, max_boxes=30):
-    """Convert the raw 5 x 18 x 24 output into boxes for each image in the batch.
-    Returns a list of arrays with rows [x1, y1, x2, y2, score], coordinates in 0..1."""
-    grid = torch.sigmoid(grid).cpu().numpy()
+    """Convert the raw 10 x 18 x 24 output into boxes for each image in the batch.
+    conf_threshold is one number, or one per object type [smoke, fire].
+    Returns a list of arrays with rows [x1, y1, x2, y2, score, class], coordinates 0..1."""
+    thresholds = np.broadcast_to(np.asarray(conf_threshold, dtype=np.float32), (len(OBJECTS),))
+    grid = torch.sigmoid(grid.float()).cpu().numpy()
+    grid = grid.reshape(len(grid), len(OBJECTS), 5, GRID_H, GRID_W)
     results = []
-    for g in grid:
-        rows, cols = np.where(g[0] > conf_threshold)
-        centre_x = (cols + g[1, rows, cols]) / GRID_W
-        centre_y = (rows + g[2, rows, cols]) / GRID_H
-        w, h = g[3, rows, cols], g[4, rows, cols]
-        boxes = np.stack([centre_x - w / 2, centre_y - h / 2,
-                          centre_x + w / 2, centre_y + h / 2], axis=1)
-        detections = np.concatenate([np.clip(boxes, 0, 1), g[0, rows, cols][:, None]], axis=1)
-        results.append(non_max_suppression(detections)[:max_boxes])
+    for image_grid in grid:
+        found = []
+        for class_id, g in enumerate(image_grid):
+            rows, cols = np.where(g[0] > thresholds[class_id])
+            centre_x = (cols + g[1, rows, cols]) / GRID_W
+            centre_y = (rows + g[2, rows, cols]) / GRID_H
+            w, h = g[3, rows, cols], g[4, rows, cols]
+            boxes = np.stack([centre_x - w / 2, centre_y - h / 2,
+                              centre_x + w / 2, centre_y + h / 2], axis=1)
+            detections = np.concatenate([np.clip(boxes, 0, 1), g[0, rows, cols][:, None],
+                                         np.full((len(rows), 1), class_id)], axis=1)
+            found.append(non_max_suppression(detections)[:max_boxes])  # per object type
+        results.append(np.concatenate(found))
     return results
 
 
+def only_class(detections, truths, class_id):
+    """Keep just one object type: detections become rows [x1, y1, x2, y2, score] and
+    truths rows [x1, y1, x2, y2]."""
+    return ([d[d[:, 5] == class_id][:, :5] for d in detections],
+            [t[t[:, 0] == class_id][:, 1:] for t in truths])
+
+
 def average_precision(detections, truths, iou_threshold=MATCH_IOU):
-    """Standard detection metric (AP@0.5).
+    """Standard detection metric (AP@0.5) for one object type.
 
     Go through every predicted box from most to least confident. A prediction is a
     true positive if it overlaps a not-yet-matched true box with IoU >= 0.5,

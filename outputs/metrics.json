@@ -1,64 +1,87 @@
 {
- "test_images": 270,
- "accuracy": 1.0,
- "fire_vs_no_fire_accuracy": 1.0,
- "missed_fires": 0,
- "false_alarms": 0,
- "per_class": {
-  "pre_evening_forest": {
-   "precision": 1.0,
-   "recall": 1.0,
-   "f1-score": 1.0,
-   "support": 40.0
-  },
-  "evening_forest": {
-   "precision": 1.0,
-   "recall": 1.0,
-   "f1-score": 1.0,
-   "support": 50.0
-  },
-  "pre_evening_fire": {
-   "precision": 1.0,
-   "recall": 1.0,
-   "f1-score": 1.0,
-   "support": 120.0
-  },
-  "evening_fire": {
-   "precision": 1.0,
-   "recall": 1.0,
-   "f1-score": 1.0,
-   "support": 60.0
-  }
+ "checkpoint_epoch": 33,
+ "thresholds": {
+  "smoke": 0.23022674024105072,
+  "fire": 0.40874865651130676
  },
- "confusion_matrix": [
-  [
-   40,
-   0,
-   0,
-   0
-  ],
-  [
-   0,
-   50,
-   0,
-   0
-  ],
-  [
-   0,
-   0,
-   120,
-   0
-  ],
-  [
-   0,
-   0,
-   0,
-   60
+ "dfire": {
+  "images": 4306,
+  "category_accuracy": 0.9498374361356247,
+  "fire": {
+   "accuracy": 0.9786344635392475,
+   "precision": 0.9705611775528978,
+   "recall": 0.9461883408071748,
+   "missed": 60,
+   "false_alarms": 32,
+   "images": 4306
+  },
+  "smoke": {
+   "accuracy": 0.9684161634928008,
+   "precision": 0.9668746999519923,
+   "recall": 0.9678039404132629,
+   "missed": 67,
+   "false_alarms": 69,
+   "images": 4306
+  },
+  "fire_boxes": {
+   "ap50": 0.4752630275117889,
+   "threshold": 0.40874865651130676,
+   "precision": 0.6173026067245939,
+   "recall": 0.5677553856845031,
+   "boxes": 2878
+  },
+  "smoke_boxes": {
+   "ap50": 0.6761492004235143,
+   "threshold": 0.23022674024105072,
+   "precision": 0.793569431500466,
+   "recall": 0.7369104283859801,
+   "boxes": 2311
+  },
+  "confusion_matrix": [
+   [
+    1978,
+    22,
+    4,
+    1
+   ],
+   [
+    32,
+    1127,
+    0,
+    27
+   ],
+   [
+    6,
+    6,
+    168,
+    40
+   ],
+   [
+    5,
+    43,
+    30,
+    817
+   ]
   ]
- ],
- "detection_ap50": 0.9094465837650918,
- "conf_threshold": 0.40667709708213806,
- "box_precision": 0.9504504504504504,
- "box_recall": 0.9547511312217195,
- "checkpoint_epoch": 54
+ },
+ "uav": {
+  "images": 262,
+  "fire": {
+   "accuracy": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "missed": 0,
+   "false_alarms": 0,
+   "images": 262
+  },
+  "fire_boxes": {
+   "ap50": 0.8995646636673194,
+   "threshold": 0.40874865651130676,
+   "precision": 0.9313304721030042,
+   "recall": 0.9353448275862069,
+   "boxes": 232
+  },
+  "no_fire_images": 82,
+  "smoke_false_alarms": 0
+ }
 }

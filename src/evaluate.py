@@ -2,6 +2,9 @@
 
 Run:  python src/evaluate.py
 
+Results are reported separately for the two datasets, because they test different
+things: D-Fire is varied (many cameras and places), UAVs-FFDB is one site from a drone.
+
 Writes to outputs/: metrics.json, confusion_matrix.png, test_predictions.png
 """
 import json
@@ -12,20 +15,49 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from sklearn.metrics import classification_report, confusion_matrix
+from PIL import Image
 from torch.utils.data import DataLoader
 
-from config import BATCH_SIZE, CHECKPOINT, CLASSES, FIRE_CLASS_IDS, OUTPUT_DIR, SEED
+from config import (BATCH_SIZE, CACHE_DIR, CHECKPOINT, FIRE, OBJECTS, OUTPUT_DIR, SEED, SMOKE,
+                    WORKERS)
 from dataset import FireDataset, collate
 from model import FireNet
 from train import run_model
-from utils import average_precision, precision_recall_at
+from utils import average_precision, only_class, precision_recall_at
+
+CATEGORIES = ["no fire or smoke", "smoke only", "fire only", "fire and smoke"]
 
 
-def draw_boxes(axis, boxes, colour, width, height):
+def yes_no_scores(truth, predicted):
+    """Accuracy, precision and recall for one yes/no question."""
+    true_positive = int((truth & predicted).sum())
+    return {"accuracy": float((truth == predicted).mean()),
+            "precision": true_positive / max(int(predicted.sum()), 1),
+            "recall": true_positive / max(int(truth.sum()), 1),
+            "missed": int((truth & ~predicted).sum()),
+            "false_alarms": int((~truth & predicted).sum()),
+            "images": int(len(truth))}
+
+
+def box_scores(result, keep, class_id, threshold=None):
+    """AP@0.5 for one object type on the selected images, plus precision and recall
+    at the given confidence threshold."""
+    detections, truths = only_class(result["detections"], result["truths"], class_id)
+    detections = [d for d, k in zip(detections, keep) if k]
+    truths = [t for t, k in zip(truths, keep) if k]
+    ap, precision, recall, scores = average_precision(detections, truths)
+    if threshold is None:  # choose the threshold with the best F1 (used on validation only)
+        f1 = 2 * precision * recall / (precision + recall + 1e-9)
+        threshold = float(scores[f1.argmax()])
+    box_precision, box_recall = precision_recall_at(detections, truths, threshold)
+    return {"ap50": ap, "threshold": threshold, "precision": box_precision, "recall": box_recall,
+            "boxes": int(sum(len(t) for t in truths))}
+
+
+def draw_boxes(axis, boxes, colour, style="-"):
     for x1, y1, x2, y2 in boxes:
-        axis.add_patch(plt.Rectangle((x1 * width, y1 * height), (x2 - x1) * width, (y2 - y1) * height,
-                                     fill=False, edgecolor=colour, linewidth=1.5))
+        axis.add_patch(plt.Rectangle((x1 * 384, y1 * 288), (x2 - x1) * 384, (y2 - y1) * 288,
+                                     fill=False, edgecolor=colour, linewidth=1.6, linestyle=style))
 
 
 def main():
@@ -35,74 +67,103 @@ def main():
     model.load_state_dict(checkpoint["model"])
     print(f"loaded weights from epoch {checkpoint['epoch']}")
 
-    # Pick the box-confidence threshold on the VALIDATION set (best F1), then use it
-    # unchanged on the test set. Tuning it on the test set would be cheating.
-    val_loader = DataLoader(FireDataset("val"), batch_size=BATCH_SIZE, collate_fn=collate)
-    _, _, val_detections, val_truths, _ = run_model(model, val_loader, device)
-    _, precision, recall, scores = average_precision(val_detections, val_truths)
-    f1 = 2 * precision * recall / (precision + recall + 1e-9)
-    threshold = float(scores[f1.argmax()])
+    def evaluate(split):
+        dataset = FireDataset(split)
+        loader = DataLoader(dataset, batch_size=BATCH_SIZE, collate_fn=collate, num_workers=WORKERS)
+        return dataset, run_model(model, loader, device)
 
-    test_set = FireDataset("test")
-    test_loader = DataLoader(test_set, batch_size=BATCH_SIZE, collate_fn=collate)
-    labels, predictions, detections, truths, _ = run_model(model, test_loader, device)
+    # Pick the box-confidence thresholds on the VALIDATION set (best F1), then use them
+    # unchanged on the test set. Tuning them on the test set would be cheating.
+    _, val = evaluate("val")
+    thresholds = [box_scores(val, val["known"][:, class_id], class_id)["threshold"]
+                  for class_id in range(len(OBJECTS))]
+    print("box thresholds chosen on validation:", {name: round(t, 2) for name, t in zip(OBJECTS, thresholds)})
 
-    # ---------------- classification
-    accuracy = float((labels == predictions).mean())
-    is_fire = np.isin(labels, list(FIRE_CLASS_IDS))
-    said_fire = np.isin(predictions, list(FIRE_CLASS_IDS))
-    fire_accuracy = float((is_fire == said_fire).mean())
-    missed_fires = int((is_fire & ~said_fire).sum())
-    false_alarms = int((~is_fire & said_fire).sum())
-    print(f"\n4-class accuracy:        {accuracy:.4f}")
-    print(f"fire / no-fire accuracy: {fire_accuracy:.4f}  "
-          f"(missed fires: {missed_fires}, false alarms: {false_alarms})\n")
-    print(classification_report(labels, predictions, target_names=CLASSES, digits=3, zero_division=0))
-    matrix = confusion_matrix(labels, predictions, labels=range(len(CLASSES)))
+    test_set, test = evaluate("test")
+    source = np.array([r["source"] for r in test_set.records])
+    truth = test["labels"] > 0.5
+    predicted = test["probabilities"] > 0.5
+    metrics = {"checkpoint_epoch": checkpoint["epoch"],
+               "thresholds": {name: thresholds[i] for i, name in enumerate(OBJECTS)}}
 
-    # ---------------- detection
-    ap, _, _, _ = average_precision(detections, truths)
-    box_precision, box_recall = precision_recall_at(detections, truths, threshold)
-    print(f"detection AP@0.5: {ap:.4f}")
-    print(f"at confidence >= {threshold:.2f}: precision {box_precision:.3f}  recall {box_recall:.3f}")
+    # ---------------- D-Fire: varied images, smoke and fire
+    dfire = source == "dfire"
+    true_category = truth[dfire, SMOKE] * 1 + truth[dfire, FIRE] * 2      # 0 none, 1 smoke, 2 fire, 3 both
+    predicted_category = predicted[dfire, SMOKE] * 1 + predicted[dfire, FIRE] * 2
+    matrix = np.zeros((4, 4), dtype=int)
+    np.add.at(matrix, (true_category, predicted_category), 1)
+    metrics["dfire"] = {
+        "images": int(dfire.sum()),
+        "category_accuracy": float((true_category == predicted_category).mean()),
+        "fire": yes_no_scores(truth[dfire, FIRE], predicted[dfire, FIRE]),
+        "smoke": yes_no_scores(truth[dfire, SMOKE], predicted[dfire, SMOKE]),
+        "fire_boxes": box_scores(test, dfire, FIRE, thresholds[FIRE]),
+        "smoke_boxes": box_scores(test, dfire, SMOKE, thresholds[SMOKE]),
+        "confusion_matrix": matrix.tolist(),
+    }
+    # ---------------- UAVs-FFDB: one site from a drone, fire only
+    uav = source == "uav"
+    metrics["uav"] = {
+        "images": int(uav.sum()),
+        "fire": yes_no_scores(truth[uav, FIRE], predicted[uav, FIRE]),
+        "fire_boxes": box_scores(test, uav, FIRE, thresholds[FIRE]),
+        # Smoke is only known for the no-fire drone images (there is none), so the
+        # one thing we can count is how often smoke is wrongly reported on them.
+        "no_fire_images": int((uav & ~truth[:, FIRE]).sum()),
+        "smoke_false_alarms": int((uav & ~truth[:, FIRE] & predicted[:, SMOKE]).sum()),
+    }
+    (OUTPUT_DIR / "metrics.json").write_text(json.dumps(metrics, indent=1))
 
-    report = classification_report(labels, predictions, target_names=CLASSES,
-                                   output_dict=True, zero_division=0)
-    (OUTPUT_DIR / "metrics.json").write_text(json.dumps({
-        "test_images": len(test_set), "accuracy": accuracy, "fire_vs_no_fire_accuracy": fire_accuracy,
-        "missed_fires": missed_fires, "false_alarms": false_alarms,
-        "per_class": {c: report[c] for c in CLASSES}, "confusion_matrix": matrix.tolist(),
-        "detection_ap50": ap, "conf_threshold": threshold,
-        "box_precision": box_precision, "box_recall": box_recall,
-        "checkpoint_epoch": checkpoint["epoch"]}, indent=1))
+    for name, key in (("D-Fire", "dfire"), ("UAVs-FFDB", "uav")):
+        m = metrics[key]
+        print(f"\n===== {name} test set: {m['images']} images =====")
+        if key == "dfire":
+            print(f"4-category accuracy: {m['category_accuracy']:.4f}")
+        for question in ("fire", "smoke"):
+            if question in m:
+                q = m[question]
+                print(f"{question + ' yes/no:':<15} accuracy {q['accuracy']:.4f}  precision {q['precision']:.4f}  "
+                      f"recall {q['recall']:.4f}  (missed {q['missed']}, false alarms {q['false_alarms']})")
+        for boxes in ("fire_boxes", "smoke_boxes"):
+            if boxes in m:
+                b = m[boxes]
+                print(f"{boxes + ':':<15} AP@0.5 {b['ap50']:.4f}  at confidence >= {b['threshold']:.2f}: "
+                      f"precision {b['precision']:.3f}  recall {b['recall']:.3f}  ({b['boxes']} true boxes)")
+        if key == "uav":
+            print(f"smoke wrongly reported on {m['smoke_false_alarms']} of {m['no_fire_images']} no-fire images")
 
-    # ---------------- confusion matrix picture
+    # ---------------- confusion matrix picture (D-Fire)
     figure, axis = plt.subplots(figsize=(6.5, 5.5))
     axis.imshow(matrix, cmap="Blues")
-    axis.set(xticks=range(len(CLASSES)), yticks=range(len(CLASSES)), xlabel="predicted",
-             ylabel="true", title="Confusion matrix (test set)")
-    axis.set_xticklabels(CLASSES, rotation=30, ha="right"); axis.set_yticklabels(CLASSES)
-    for i in range(len(CLASSES)):
-        for j in range(len(CLASSES)):
+    axis.set(xticks=range(4), yticks=range(4), xlabel="predicted", ylabel="true",
+             title="Confusion matrix (D-Fire test set)")
+    axis.set_xticklabels(CATEGORIES, rotation=30, ha="right"); axis.set_yticklabels(CATEGORIES)
+    for i in range(4):
+        for j in range(4):
             axis.text(j, i, matrix[i, j], ha="center", va="center",
                       color="white" if matrix[i, j] > matrix.max() / 2 else "black")
     figure.tight_layout(); figure.savefig(OUTPUT_DIR / "confusion_matrix.png", dpi=130)
 
-    # ---------------- example predictions: green = true box, red = predicted box
-    chosen = random.Random(SEED).sample(range(len(test_set)), 12)
-    figure, axes = plt.subplots(3, 4, figsize=(16, 9.5))
+    # ---------------- example predictions
+    rng = random.Random(SEED)
+    chosen = rng.sample(list(np.where(dfire)[0]), 9) + rng.sample(list(np.where(uav)[0]), 3)
+    figure, axes = plt.subplots(3, 4, figsize=(16, 9.8))
     for axis, index in zip(axes.flat, chosen):
-        image = test_set.images[index]
-        height, width = image.shape[:2]
-        axis.imshow(image); axis.axis("off")
-        draw_boxes(axis, truths[index], "lime", width, height)
-        kept = detections[index][detections[index][:, 4] >= threshold]
-        draw_boxes(axis, kept[:, :4], "red", width, height)
-        correct = labels[index] == predictions[index]
-        axis.set_title(f"true: {CLASSES[labels[index]]}\npred: {CLASSES[predictions[index]]}",
-                       fontsize=9, color="black" if correct else "red")
+        axis.imshow(Image.open(CACHE_DIR / test_set.records[index]["path"])); axis.axis("off")
+        draw_boxes(axis, test["truths"][index][:, 1:], "lime", style="--")
+        detections = test["detections"][index]
+        for class_id, colour in ((SMOKE, "deepskyblue"), (FIRE, "red")):
+            kept = detections[(detections[:, 5] == class_id) & (detections[:, 4] >= thresholds[class_id])]
+            draw_boxes(axis, kept[:, :4], colour)
+        category = int(truth[index, SMOKE]) + 2 * int(truth[index, FIRE])
+        guess = int(predicted[index, SMOKE]) + 2 * int(predicted[index, FIRE])
+        if source[index] == "uav":  # smoke is not labelled there, so compare fire only
+            category, guess = 2 * int(truth[index, FIRE]), 2 * int(predicted[index, FIRE])
+        axis.set_title(f"true: {CATEGORIES[category]}\npred: {CATEGORIES[guess]}", fontsize=9,
+                       color="black" if category == guess else "red")
+    figure.suptitle("Dashed green = true box, red = predicted fire, blue = predicted smoke", fontsize=11)
     figure.tight_layout(); figure.savefig(OUTPUT_DIR / "test_predictions.png", dpi=110)
-    print("saved metrics.json, confusion_matrix.png, test_predictions.png in", OUTPUT_DIR)
+    print("\nsaved metrics.json, confusion_matrix.png, test_predictions.png in", OUTPUT_DIR)
 
 
 if __name__ == "__main__":

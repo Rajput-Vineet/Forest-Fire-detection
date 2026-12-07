@@ -1,65 +1,91 @@
 """Step 3: the network. One shared backbone, two heads.
 
-                              +--> classification head --> 4 class scores
-    image --> backbone -------|
-              (features)      +--> detection head ------> 18 x 24 grid of boxes
+                                     +--> classification head --> smoke? fire?
+    image --> ResNet-18 backbone ----|
+              (pretrained)           +--> detection head ------> 18 x 24 grid of boxes
 
-The backbone learns general visual features (edges, colours, glow, texture).
-Both heads read the same features, so the model looks at an image only once and
-answers two questions: "which of the 4 situations is this?" and "where is the fire?".
+TRANSFER LEARNING. The backbone is ResNet-18, a standard 18-layer network that was
+already trained on ImageNet (1.2 million everyday photos, 1000 kinds of object). It
+has therefore already learned general visual features: edges, textures, colours,
+shapes. We keep those weights as the starting point and only fine-tune them, instead
+of learning to see from zero using fire pictures alone. That is why the model copes
+far better with photos unlike anything in our training set. The two heads are ours
+and start from random values.
 """
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+from torchvision.models import ResNet18_Weights, resnet18
 
-from config import CLASSES
+from config import OBJECTS
 
 
-def conv_block(in_channels, out_channels):
-    """Conv -> BatchNorm -> LeakyReLU: the basic building unit.
-    Conv finds patterns, BatchNorm keeps the numbers in a stable range so training
-    is smooth, LeakyReLU adds the non-linearity that lets the network learn
-    anything more complex than a straight line."""
+def conv_block(in_channels, out_channels, kernel_size=3):
+    """Conv -> BatchNorm -> ReLU: the basic building unit of the heads."""
     return nn.Sequential(
-        nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
+        nn.Conv2d(in_channels, out_channels, kernel_size, padding=kernel_size // 2, bias=False),
         nn.BatchNorm2d(out_channels),
-        nn.LeakyReLU(0.1, inplace=True),
+        nn.ReLU(inplace=True),
     )
 
 
 class FireNet(nn.Module):
-    def __init__(self, num_classes=len(CLASSES)):
+    def __init__(self, pretrained=False):
+        """pretrained=True downloads the ImageNet weights (used once, when training
+        starts). Afterwards our own saved weights are loaded on top, so it is False."""
         super().__init__()
-        pool = lambda: nn.MaxPool2d(2)  # halves width and height
-        # Channels grow (16 -> 256) while the image shrinks (288x384 -> 18x24):
-        # fewer positions, but a richer description of each one.
-        self.backbone = nn.Sequential(
-            conv_block(3, 16), pool(),                               # 144 x 192
-            conv_block(16, 32), pool(),                              #  72 x  96
-            conv_block(32, 64), conv_block(64, 64), pool(),          #  36 x  48
-            conv_block(64, 128), conv_block(128, 128), pool(),       #  18 x  24
-            conv_block(128, 256), conv_block(256, 256),              #  18 x  24
-        )
-        # Classification: average the feature map into one 256-number summary of
-        # the whole image, then a linear layer gives one score per class.
+        resnet = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1 if pretrained else None)
+        # ResNet-18 without its final 1000-class layer. Sizes are for a 288 x 384 input.
+        self.stem = nn.Sequential(resnet.conv1, resnet.bn1, resnet.relu, resnet.maxpool)  # 72 x 96
+        self.layer1 = resnet.layer1    # 72 x 96,  64 channels
+        self.layer2 = resnet.layer2    # 36 x 48, 128 channels
+        self.layer3 = resnet.layer3    # 18 x 24, 256 channels  <- fine detail, the detection grid
+        self.layer4 = resnet.layer4    #  9 x 12, 512 channels  <- most abstract view of the image
+
+        # The pretrained weights expect images normalised with these ImageNet statistics.
+        self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
+
+        # Classification head: average the deepest feature map into 512 numbers that
+        # summarise the whole image, then output two scores: smoke yes/no, fire yes/no.
         self.classifier = nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
             nn.Dropout(0.3),
-            nn.Linear(256, num_classes),
+            nn.Linear(512, len(OBJECTS)),
         )
-        # Detection: keep the 18 x 24 layout and output 5 numbers for every cell:
-        # objectness, x, y, w, h (see dataset.encode_boxes for their meaning).
+
+        # Detection head: works on the 18 x 24 grid. It combines layer3 (sharp, knows
+        # exactly where things are) with layer4 enlarged to the same size (blurry, but
+        # knows what things are). Output: 5 numbers per cell for smoke and 5 for fire.
+        self.reduce = conv_block(512, 256, kernel_size=1)
         self.detector = nn.Sequential(
-            conv_block(256, 128),
-            nn.Conv2d(128, 5, kernel_size=1),
+            conv_block(512, 256),
+            nn.Conv2d(256, 5 * len(OBJECTS), kernel_size=1),
         )
-        # Start with every cell saying "almost certainly no fire" (sigmoid(-4) = 0.02),
+        # Start with every cell saying "almost certainly nothing here" (sigmoid(-4) = 0.02),
         # which matches reality: nearly all cells are empty.
-        nn.init.constant_(self.detector[-1].bias[0], -4.0)
+        for object_id in range(len(OBJECTS)):
+            nn.init.constant_(self.detector[-1].bias[5 * object_id], -4.0)
 
     def forward(self, images):
-        features = self.backbone(images)
-        return self.classifier(features), self.detector(features)
+        x = (images - self.mean) / self.std
+        x = self.layer2(self.layer1(self.stem(x)))
+        detail = self.layer3(x)
+        deep = self.layer4(detail)
+
+        class_scores = self.classifier(deep)
+        enlarged = F.interpolate(self.reduce(deep), size=detail.shape[-2:], mode="nearest")
+        grid = self.detector(torch.cat([detail, enlarged], dim=1))
+        return class_scores, grid
+
+    def backbone_parameters(self):
+        for part in (self.stem, self.layer1, self.layer2, self.layer3, self.layer4):
+            yield from part.parameters()
+
+    def head_parameters(self):
+        for part in (self.classifier, self.reduce, self.detector):
+            yield from part.parameters()
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 # torch is not pinned to one version: the server picks the build that matches its Python.
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch>=2.6
+torchvision
 numpy
 pillow>=10.1
 pandas
