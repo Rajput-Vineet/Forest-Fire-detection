@@ -33,8 +33,12 @@ STATUS = {
     "smoke": ("#fbb315", "Smoke detected"),
     "clear": ("#0aac23", "All clear"),
 }
-MUTED = "#8f8f8f"    # secondary text
-BORDER = "#262626"   # thin lines around cards
+INK = "#1c1b18"      # main text
+MUTED = "#6f6c63"    # secondary text
+BORDER = "#e0dccf"   # thin lines around cards
+CARD = "#ffffff"     # cards are white on the off-white page
+ACCENT = "#c2410c"   # the one accent colour (also primaryColor in config.toml)
+IDLE = "#b8b4a8"     # status dot when there is no result yet
 
 st.set_page_config(page_title="Forest Fire Detection", page_icon="🔥", layout="wide")
 st.markdown(f"""<style>
@@ -42,16 +46,17 @@ st.markdown(f"""<style>
 .block-container{{max-width:1160px;padding-top:3.2rem;padding-bottom:4rem}}
 header[data-testid="stHeader"]{{background:transparent}}
 [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"]{{display:none}}
-h1{{letter-spacing:-.035em;padding-bottom:.2rem}}
-h2,h3{{letter-spacing:-.02em}}
+h1{{letter-spacing:-.02em;padding-bottom:.2rem}}
+h2,h3{{letter-spacing:-.01em}}
 .lede{{color:{MUTED};font-size:1rem;margin:0 0 1.4rem}}
 /* Small uppercase label above a group of things. */
 p.eyebrow{{color:{MUTED};font-size:.7rem!important;font-weight:500;letter-spacing:.09em;text-transform:uppercase;
   margin:.4rem 0 .55rem}}
-/* Switches: when on, the track is light, so the knob turns dark to stay visible. */
-[data-testid="stCheckbox"] label:has(input[role="switch"]:checked) > div:first-of-type > div{{background:#0a0a0a!important}}
+/* Cards (number tiles, bordered boxes, tables) are white, so they lift off the page. */
+[data-testid="stMetric"],[data-testid="stExpander"] details,[data-testid="stPopover"] button,
+[data-testid="stBaseButton-secondary"],[data-testid="stFileUploaderDropzone"]{{background:{CARD}}}
 /* Result line: coloured dot + label + one sentence. */
-.status{{display:flex;align-items:center;gap:.8rem;border:1px solid {BORDER};border-radius:.6rem;
+.status{{display:flex;align-items:center;gap:.8rem;border:1px solid {BORDER};border-radius:.6rem;background:{CARD};
   padding:.85rem 1rem;margin-bottom:.9rem}}
 .status .dot{{flex:none;width:.6rem;height:.6rem;border-radius:50%}}
 .status .title{{font-weight:600;letter-spacing:-.01em}}
@@ -62,8 +67,8 @@ p.eyebrow{{color:{MUTED};font-size:.7rem!important;font-weight:500;letter-spacin
 /* Numbers line up in columns. */
 [data-testid="stMetricValue"]{{font-variant-numeric:tabular-nums;letter-spacing:-.02em}}
 [data-testid="stMetricLabel"] p{{color:{MUTED}}}
-/* Buttons: the main action is a light button with dark text. */
-[data-testid="stBaseButton-primary"],[data-testid="stBaseButton-primary"] p{{color:#0a0a0a!important;font-weight:500}}
+/* Buttons: the main action is the accent colour with white text. */
+[data-testid="stBaseButton-primary"],[data-testid="stBaseButton-primary"] p{{color:#ffffff!important;font-weight:500}}
 /* Tabs: plain text, thin underline. */
 [data-testid="stTabs"] button p{{font-size:.93rem}}
 /* The scanned image: never taller than 400px, whatever its shape, and centred. */
@@ -77,7 +82,7 @@ p.eyebrow{{color:{MUTED};font-size:.7rem!important;font-weight:500;letter-spacin
 [class*="st-key-thumb_"] img{{aspect-ratio:4/3;object-fit:cover;border-radius:.4rem;opacity:.7;
   transition:opacity .15s}}
 [class*="st-key-thumb_"]:hover img{{opacity:1}}
-[class*="st-key-thumb_on_"] img{{opacity:1;outline:2px solid #ededed;outline-offset:2px}}
+[class*="st-key-thumb_on_"] img{{opacity:1;outline:2px solid {ACCENT};outline-offset:2px}}
 [class*="st-key-thumb_"] [data-testid="stElementToolbar"]{{display:none}}
 [class*="st-key-thumb_"] [data-testid="stElementContainer"]:has([data-testid="stButton"]){{position:absolute;
   inset:0;z-index:2;width:100%;height:100%}}
@@ -219,11 +224,11 @@ with detect_tab:
 
     with output:
         if image_bytes is None:
-            st.markdown("<div class='status'><span class='dot' style='background:#444'></span><div>"
+            st.markdown(f"<div class='status'><span class='dot' style='background:{IDLE}'></span><div>"
                         "<div class='title'>No image yet</div><div class='detail'>Choose an image on the left.</div>"
                         "</div></div>", unsafe_allow_html=True)
         elif not scan_requested:
-            st.markdown("<div class='status'><span class='dot' style='background:#444'></span><div>"
+            st.markdown(f"<div class='status'><span class='dot' style='background:{IDLE}'></span><div>"
                         "<div class='title'>Image ready</div><div class='detail'>Press Run scan to analyse it.</div>"
                         "</div></div>", unsafe_allow_html=True)
             with st.container(key="scan_image"):
@@ -397,16 +402,16 @@ with about_tab:
     st.graphviz_chart(f"""
     digraph {{
       rankdir=LR; bgcolor="transparent"; nodesep=0.35; ranksep=0.5;
-      node [shape=box, style="rounded", color="#3a3a3a", fontcolor="#ededed",
+      node [shape=box, style="rounded,filled", fillcolor="{CARD}", color="#cfcabb", fontcolor="{INK}",
             fontname="Inter, Segoe UI, Helvetica, sans-serif", fontsize=12, margin="0.2,0.12"];
-      edge [color="#5a5a5a", fontcolor="{MUTED}", fontname="Inter, Segoe UI, Helvetica, sans-serif", fontsize=10,
+      edge [color="#a8a496", fontcolor="{MUTED}", fontname="Inter, Segoe UI, Helvetica, sans-serif", fontsize=10,
             arrowsize=0.7];
       image [label="Image\\nresized to {IMG_W}×{IMG_H}"];
       backbone [label="ResNet-18 backbone\\n(pretrained on ImageNet)"];
       classifier [label="Classification head"];
       detector [label="Detection head\\n{GRID_W}×{GRID_H} grid"];
-      answer [label="Smoke?  Fire?", color="#ededed"];
-      boxes [label="Boxes around\\nsmoke and fire", color="#ededed"];
+      answer [label="Smoke?  Fire?", color="{ACCENT}", penwidth=1.5];
+      boxes [label="Boxes around\\nsmoke and fire", color="{ACCENT}", penwidth=1.5];
       image -> backbone;
       backbone -> classifier [label="deep features"];
       backbone -> detector [label="detailed + deep features"];

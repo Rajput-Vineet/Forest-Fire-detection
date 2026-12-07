@@ -35,7 +35,7 @@ streamlit run app.py     # opens http://localhost:8501
 - **Back end:** `src/inference.py`. It loads the trained weights, runs the model and draws the boxes. The front end calls it; the command-line tool `src/predict.py` calls the same functions.
 
 - **Charts:** `src/charts.py` (Altair). The interactive confusion matrix and training-history charts.
-- **Look:** `.streamlit/config.toml` sets the colours, the Inter font and the corner radius; a short block of CSS at the top of `app.py` does the rest. The style is deliberately minimal: a near-black page, soft white text, thin grey borders, and colour only for the fire / smoke / clear status.
+- **Look:** `.streamlit/config.toml` sets the colours, the Inter font and the corner radius; a short block of CSS at the top of `app.py` does the rest. The style sits between dark and bright: a warm off-white page, white cards with thin beige borders, serif headings (Newsreader), and one burnt-orange accent. Strong colour is kept for the fire / smoke / clear status.
 
 The dashboard has four tabs:
 

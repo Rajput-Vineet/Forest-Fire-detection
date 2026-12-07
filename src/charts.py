@@ -10,8 +10,8 @@ import pandas as pd
 
 # One set of colours for a light page and one for a dark page.
 PALETTE = {
-    "light": {"series": ["#257de0", "#f47230", "#00b894"], "ink": "#191919", "muted": "#666666",
-              "grid": "#e7e7e7", "surface": "#ffffff", "ramp": ["#cce3fd", "#0e3d7e"]},
+    "light": {"series": ["#257de0", "#f47230", "#00b894"], "ink": "#1c1b18", "muted": "#6f6c63",
+              "grid": "#e0dccf", "surface": "#f7f5ef", "ramp": ["#cce3fd", "#0e3d7e"]},
     "dark": {"series": ["#338ced", "#e76624", "#00a888"], "ink": "#efefef", "muted": "#9c9c9c",
              "grid": "#262626", "surface": "#0a0a0a", "ramp": ["#0e3d7e", "#84b9f3"]},
 }

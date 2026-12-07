@@ -1,16 +1,18 @@
-# Look of the dashboard. Minimal and monochrome: a near-black page, soft white text,
-# thin grey borders and the Inter font. Colour is kept for the fire / smoke / clear status.
+# Look of the dashboard. A balance between dark and bright: a warm off-white page,
+# white cards with thin beige borders, near-black text, serif headings and one
+# burnt-orange accent. Strong colour is kept for the fire / smoke / clear status.
 [theme]
-base = "dark"
-primaryColor = "#ededed"
-backgroundColor = "#0a0a0a"
-secondaryBackgroundColor = "#171717"
-textColor = "#ededed"
-borderColor = "#262626"
+base = "light"
+primaryColor = "#c2410c"
+backgroundColor = "#f7f5ef"
+secondaryBackgroundColor = "#eeebe2"
+textColor = "#1c1b18"
+borderColor = "#e0dccf"
 font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Newsreader:https://fonts.googleapis.com/css2?family=Newsreader:wght@400;500;600&display=swap"
 baseFontSize = 15
-headingFontSizes = ["2rem", "1.35rem", "1.1rem"]
-headingFontWeights = [600, 600, 600]
+headingFontSizes = ["2.5rem", "1.6rem", "1.4rem"]
+headingFontWeights = [500, 500, 500]
 metricValueFontSize = "1.7rem"
 metricValueFontWeight = 500
 baseRadius = "0.5rem"
