@@ -68,7 +68,7 @@ class FireNet(nn.Module):
         for object_id in range(len(OBJECTS)):
             nn.init.constant_(self.detector[-1].bias[5 * object_id], -4.0)
 
-    def forward(self, images):
+    def forward(self, images, with_evidence=False):
         x = (images - self.mean) / self.std
         x = self.layer2(self.layer1(self.stem(x)))
         detail = self.layer3(x)
@@ -77,7 +77,20 @@ class FireNet(nn.Module):
         class_scores = self.classifier(deep)
         enlarged = F.interpolate(self.reduce(deep), size=detail.shape[-2:], mode="nearest")
         grid = self.detector(torch.cat([detail, enlarged], dim=1))
+        if with_evidence:
+            return class_scores, grid, self.evidence_maps(deep)
         return class_scores, grid
+
+    def evidence_maps(self, deep):
+        """WHERE the classifier saw smoke and fire (a "class activation map").
+
+        The classifier averages the 9 x 12 map and then applies one linear layer. Because
+        both steps are linear, the order can be swapped: apply the linear layer to each of
+        the 108 cells separately and you get that cell's own vote for smoke and for fire.
+        The average of those votes (plus the bias) is exactly the classifier's score.
+        Returns 2 x 9 x 12 per image: positive = this part of the image argues for it."""
+        weights = self.classifier[-1].weight          # 2 x 512
+        return torch.einsum("kc,bchw->bkhw", weights, deep)
 
     def backbone_parameters(self):
         for part in (self.stem, self.layer1, self.layer2, self.layer3, self.layer4):
