@@ -40,6 +40,11 @@ st.markdown("""<style>
 /* Sidebar: remove the empty band at the top and tighten the spacing between cards. */
 [data-testid="stSidebarHeader"]{height:2.2rem;min-height:2.2rem;padding-top:.4rem;padding-bottom:0}
 [data-testid="stSidebarUserContent"]{padding-top:0}
+/* The scanned image: never taller than 400px, whatever its shape, and centred. */
+.st-key-scan_image [data-testid="stFullScreenFrame"]{display:flex;justify-content:center}
+.st-key-scan_image img{max-height:400px!important;width:auto!important;max-width:100%!important;
+  object-fit:contain;border-radius:.5rem;display:block;margin:0 auto}
+.st-key-scan_image [data-testid="stCaptionContainer"]{text-align:center}
 </style>""", unsafe_allow_html=True)
 
 
@@ -192,16 +197,18 @@ with detect_tab:
             st.info("Choose an image on the left to run the model.", icon=":material/image:")
         elif not scan_requested:
             st.info("Image ready. Press **Run scan** to analyse it.", icon=":material/hourglass_empty:")
-            st.image(image_bytes, width="stretch")
-            st.caption(f"{image_name} · not scanned yet")
+            with st.container(key="scan_image"):
+                st.image(image_bytes, width="stretch")
+                st.caption(f"{image_name} · not scanned yet")
         else:
             with st.spinner("Scanning the image..."):
                 result, annotated = analyse(image_bytes, thresholds["fire"], thresholds["smoke"], show_fire, show_smoke)
             fire_boxes = [b for b in result["boxes"] if b["type"] == "fire"]
             smoke_boxes = [b for b in result["boxes"] if b["type"] == "smoke"]
             banner(result)
-            st.image(annotated, width="stretch")
-            st.caption(f"{image_name} · red box = fire, blue box = smoke")
+            with st.container(key="scan_image"):
+                st.image(annotated, width="stretch")
+                st.caption(f"{image_name} · red box = fire, blue box = smoke")
 
             st.markdown("**Whole-image probability** (classification head)")
             fire_meter, smoke_meter = st.columns(2, gap="medium")
