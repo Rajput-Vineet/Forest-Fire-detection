@@ -9,8 +9,13 @@ It is trained on two datasets so that it works on photos from many places, not j
 
 | Dataset | Images | Labels | What it shows |
 |---|---|---|---|
-| D-Fire (Venâncio et al.) | 21,527 | fire and smoke boxes | surveillance cameras, web photos, wildfire camera networks |
-| UAVs-FFDB (Mendeley Data, DOI 10.17632/5m98kvdkyt.2) | 1,643 | fire boxes | one forest clearing filmed from a drone |
+| [D-Fire](https://github.com/gaia-solutions-on-demand/DFireDataset) (Venâncio et al.) | 21,527 | fire and smoke boxes | surveillance cameras, web photos, wildfire camera networks |
+| [UAVs-FFDB](https://data.mendeley.com/datasets/5m98kvdkyt/2) (Mendeley Data, DOI 10.17632/5m98kvdkyt.2) | 1,643 | fire boxes | one forest clearing filmed from a drone |
+
+The datasets are not stored in this repository. Download them from the links above:
+
+- **D-Fire:** https://github.com/gaia-solutions-on-demand/DFireDataset (the download links are in its README)
+- **UAVs-FFDB:** https://data.mendeley.com/datasets/5m98kvdkyt/2 (download all files: the four image zips and `raw_annotation.zip`)
 
 ## How to run
 
@@ -23,7 +28,7 @@ python src\evaluate.py         # 3. score on the test sets
 python src\predict.py <image or folder>   # 4. try it on any image
 ```
 
-`prepare_data.py` expects UAVs-FFDB in `dataset/raw/` and D-Fire extracted in `<your user folder>/datasets/dfire/extracted/`. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
+`prepare_data.py` expects UAVs-FFDB unzipped into `dataset/raw/` (as `images/` and `annotations/`) and D-Fire extracted in `<your user folder>/datasets/dfire/extracted/`. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
 
 ## Dashboard
 
