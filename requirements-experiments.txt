@@ -1,0 +1,5 @@
+# Extra packages for the YOLOv8n comparison in experiments/ (not needed by the dashboard).
+-r requirements.txt
+ultralytics
+scipy
+ultralytics-thop

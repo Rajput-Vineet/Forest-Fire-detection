@@ -1,4 +1,5 @@
 """Central settings for the whole project. Every other file imports from here."""
+import os
 from pathlib import Path
 
 # ---------------------------------------------------------------- paths
@@ -13,8 +14,9 @@ UAV_ANNOTATIONS = ROOT / "dataset" / "raw" / "annotations"
 UAV_FIRE_FOLDERS = {"pre_evening_fire", "evening_fire"}
 
 # Dataset 2: D-Fire (21,500 varied images, fire and smoke boxes). It is large, so it
-# lives outside the project folder, in <your user folder>/datasets.
-DATA_HOME = Path.home() / "datasets"
+# lives outside the project folder, in <your user folder>/datasets, or in the folder
+# named by the FIRE_DATA_HOME environment variable.
+DATA_HOME = Path(os.environ.get("FIRE_DATA_HOME", Path.home() / "datasets"))
 DFIRE_DIR = DATA_HOME / "dfire" / "extracted"
 # Every image from both datasets is resized once and stored here as a small JPEG.
 CACHE_DIR = DATA_HOME / "fire_cache"

@@ -3,3 +3,8 @@ dataset/
 outputs/predictions/
 __pycache__/
 *.pyc
+# Experiment by-products (rebuilt by the scripts in experiments/)
+yolo/
+results/cache/
+yolov8n.pt
+*.pkl

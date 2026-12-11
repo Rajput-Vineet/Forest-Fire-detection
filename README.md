@@ -14,8 +14,8 @@ It is trained on two datasets so that it works on photos from many places, not j
 
 The datasets are not stored in this repository. Download them from the links above:
 
-- **D-Fire:** https://github.com/gaia-solutions-on-demand/DFireDataset (the download links are in its README)
-- **UAVs-FFDB:** https://data.mendeley.com/datasets/5m98kvdkyt/2 (download all files: the four image zips and `raw_annotation.zip`)
+- **D-Fire:** the [Kaggle version](https://www.kaggle.com/datasets/sayedgamal99/smoke-fire-detection-yolo), which is linked from the [D-Fire README](https://github.com/gaia-solutions-on-demand/DFireDataset) and adds a validation split. The model here was trained on it: 14,122 train, 3,099 validation and the official 4,306 test images.
+- **UAVs-FFDB:** https://data.mendeley.com/datasets/5m98kvdkyt/2 (the four `*_raw_img.zip` files and `Raw image annotation.zip`; the augmented images are not needed)
 
 ## How to run
 
@@ -28,7 +28,50 @@ python src\evaluate.py         # 3. score on the test sets
 python src\predict.py <image or folder>   # 4. try it on any image
 ```
 
-`prepare_data.py` expects UAVs-FFDB unzipped into `dataset/raw/` (as `images/` and `annotations/`) and D-Fire extracted in `<your user folder>/datasets/dfire/extracted/`. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
+`prepare_data.py` expects UAVs-FFDB unzipped into `dataset/raw/`: the images in `images/evening_fire`, `images/evening_forest`, `images/pre_evening_fire` and `images/pre_evening_forest`, and the XML files in `annotations/`. D-Fire goes in `<your user folder>/datasets/dfire/extracted/`; to keep the datasets elsewhere, set the `FIRE_DATA_HOME` environment variable to that folder. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
+
+Training keeps the weights of the epoch with the best validation score. `python src\train.py --resume` continues an earlier run and replaces the saved weights only if a later epoch scores higher.
+
+## Results
+
+Test-set results of the weights in `outputs/` (epoch 30 of 30), as shown on the dashboard. Yes/no answers use a probability of 0.5; boxes use the confidence thresholds chosen on the validation set.
+
+| D-Fire test set (4,306 images) | Fire | Smoke |
+|---|---|---|
+| Yes/no accuracy | 97.7% | 97.2% |
+| Images missed | 49 | 58 |
+| False alarms | 49 | 62 |
+| Box AP@0.5 | 0.473 | 0.683 |
+
+On the four categories (nothing, smoke only, fire only, both) the accuracy is 95.1%. On the 262 UAVs-FFDB test images every fire / no-fire answer is right and the fire-box AP@0.5 is 0.879.
+
+## Comparison with YOLOv8n
+
+To see whether the classification head is worth having, YOLOv8n was trained on the same images, at the same size (384 px) and for the same 30 epochs, and both were scored by the same code. Every threshold below was chosen on the validation set. YOLOv8n has no yes/no output, so its most confident box is used.
+
+| D-Fire test set | This model | YOLOv8n |
+|---|---|---|
+| Box mAP@0.5 (fire and smoke) | 0.578 | **0.705** |
+| Fire-or-smoke images detected | **98.8%** | 95.4% |
+| False alarms on images with neither | **1.5%** | 6.0% |
+| Parameters | 12.5 M | **3.1 M** |
+
+YOLOv8n draws better boxes, especially around large fires. The classification head gives more reliable alarms, mainly for smoke; for fire alone the difference is small. Using this model's own boxes instead of its classification head raises the false alarms to 3.7%, so the gain comes from the head, not from the backbone. The details, with significance tests, are in `results/`.
+
+To repeat the comparison (after steps 1–3 above):
+
+```powershell
+pip install -r requirements-experiments.txt
+python experiments\yolo_prepare.py   # write YOLO labels for the same split
+python experiments\yolo_train.py     # train YOLOv8n (about 45 min on an RTX 2050)
+python experiments\compare.py        # score both models -> results\comparison.json
+python experiments\analysis.py       # significance tests, box sizes, similar images -> results\analysis.json
+python experiments\analysis2.py      # alarm scores from the classifier, own boxes and YOLOv8n -> results\analysis2.json
+python experiments\figures.py        # figures -> results\figures\
+python experiments\qual.py           # example predictions -> results\figures\qual.png
+```
+
+The trained YOLOv8n weights are in `outputs/yolov8n_best.pt`.
 
 ## Dashboard
 
@@ -71,6 +114,8 @@ It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever
 | `src/predict.py` | Runs the trained model on new images from the terminal. |
 | `src/charts.py` | The dashboard's interactive charts. |
 | `app.py` | Front end: the Streamlit dashboard. |
+| `experiments/` | The YOLOv8n comparison and the analyses behind it. |
+| `results/` | Their outputs: comparison numbers, statistics and figures. |
 
 ## How it works
 
@@ -91,6 +136,6 @@ It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever
 - **Why a second dataset and a pretrained backbone.** The first version was a small CNN trained from scratch on the drone images alone. It scored 100% classification accuracy on its own test set and then failed on a wildfire photo from the internet: it had only ever seen one clearing with small campfires. Varied data and a pretrained backbone are the two standard remedies. (That first version is in the git history.)
 - **Smoke is not labelled in UAVs-FFDB.** For those images the smoke part of the loss is switched off, so the model is never wrongly taught "there is no smoke here".
 - **Augmentation on training images only.** Flip, zoom and brightness/contrast/saturation changes.
-- **UAVs-FFDB split by blocks of 10 consecutive frames.** Neighbouring files are frames of the same scene, so a purely random split would leak near-duplicates into the test set. D-Fire is used with the split it ships with.
-- **Thresholds chosen on validation, reported on test.** The test set is used once, for the final numbers.
+- **UAVs-FFDB split by blocks of 10 consecutive frames.** Neighbouring files are frames of the same scene, so a purely random split would leak near-duplicates into the test set. D-Fire is used with the split of its Kaggle version, whose test set is the official one.
+- **Thresholds chosen on validation, reported on test.** The test set is never used for training or for choosing thresholds.
 - **Metrics.** Accuracy, precision and recall for the yes/no questions; AP@0.5 (a box is correct if it overlaps a true box with IoU of at least 0.5) for detection, separately for fire and smoke and separately for each dataset.

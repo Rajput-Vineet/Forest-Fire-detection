@@ -445,13 +445,14 @@ with about_tab:
             {"Dataset": "UAVs-FFDB", "Images": "1,643", "Labels": "fire boxes",
              "Shows": "one forest clearing filmed from a drone"},
         ]), hide_index=True, width="stretch")
-        st.caption("70% of the images train the model, 15% choose the best epoch and the thresholds, "
-                   "and the last 15% are used once, for the reported results.")
+        st.caption("15,267 images train the model, 3,335 choose the best epoch and the thresholds, and 4,568 "
+                   "are kept for the reported results. D-Fire's split comes with the dataset; the drone images are "
+                   "split 70/15/15 in blocks of consecutive frames.")
     with right:
         st.subheader("From version 1 to version 2")
         st.dataframe(pd.DataFrame([
             {"": "Backbone", "Version 1": "small CNN from scratch", "Version 2": "pretrained ResNet-18"},
-            {"": "Training images", "Version 1": "1,137 (one site)", "Version 2": "16,644 (many sites)"},
+            {"": "Training images", "Version 1": "1,137 (one site)", "Version 2": "15,267 (many sites)"},
             {"": "Finds", "Version 1": "fire", "Version 2": "fire and smoke"},
             {"": "Drone test set", "Version 1": "100% accuracy", "Version 2": "100% accuracy"},
             {"": "Internet photos", "Version 1": "missed a wildfire", "Version 2": "detected in our checks"},

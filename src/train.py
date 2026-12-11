@@ -114,7 +114,11 @@ def main():
     # faster and uses less memory, which matters on a 4 GB graphics card.
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
 
-    best_score = -1.0
+    # On --resume, keep the score of the saved model; only a better one may replace it.
+    best_score = checkpoint.get("score", -1.0) if args.resume else -1.0
+    if args.resume and "score" not in checkpoint:  # older checkpoint: recover it from history
+        old = next(h for h in history if h["epoch"] == checkpoint["epoch"])
+        best_score = (old["val_accuracy"] + (old["val_ap_smoke"] + old["val_ap_fire"]) / 2) / 2
     for epoch in range(first_epoch, last_epoch + 1):
         start = time.time()
         model.train()
@@ -147,7 +151,7 @@ def main():
         flag = ""
         if score > best_score:
             best_score = score
-            torch.save({"model": model.state_dict(), "epoch": epoch}, CHECKPOINT)
+            torch.save({"model": model.state_dict(), "epoch": epoch, "score": score}, CHECKPOINT)
             flag = "  <- saved"
         print(f"epoch {epoch:3d}/{last_epoch}  train {train['total']:.3f} "
               f"(class {train['class']:.3f} object {train['object']:.3f} box {train['box']:.3f})  "
