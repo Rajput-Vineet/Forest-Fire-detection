@@ -32,7 +32,7 @@ from pathlib import Path
 import cv2
 from PIL import Image
 
-from config import IMG_H, IMG_W, OBJECTS, OUTPUT_DIR
+from config import CHECKPOINT, IMG_H, IMG_W, OBJECTS, OUTPUT_DIR
 from inference import default_thresholds, load_model, predict_image
 from telemetry import MavlinkTelemetry, ground_position
 
@@ -390,8 +390,13 @@ def main(argv=None):
                         help="seconds without a frame before the video counts as lost (default 2)")
     parser.add_argument("--output-dir", default=str(OUTPUT_DIR / "live"),
                         help="where each run's folder is made (default outputs/live)")
+    parser.add_argument("--weights", default=str(CHECKPOINT),
+                        help="model file to use (default outputs/best_model.pt)")
+    parser.add_argument("--metrics", default=str(OUTPUT_DIR / "metrics.json"),
+                        help="metrics.json from evaluate.py holding that model's box thresholds")
     args = parser.parse_args(argv)
-    thresholds = {name: args.conf for name in OBJECTS} if args.conf is not None else default_thresholds()
+    thresholds = ({name: args.conf for name in OBJECTS} if args.conf is not None
+                  else default_thresholds(Path(args.metrics)))
 
     # Connect to the drone first: a wrong port should stop the run before anything is opened.
     telemetry = None
@@ -401,7 +406,7 @@ def main(argv=None):
         except Exception as error:  # pymavlink raises different errors for serial and network ports
             raise SystemExit(f"Could not open the MAVLink connection {args.mavlink}: {error}")
 
-    model, device = load_model()
+    model, device = load_model(args.weights)
     # The first run on the GPU is slow while it sets itself up, so do it before the video starts.
     predict_image(model, device, Image.new("RGB", (IMG_W, IMG_H)), thresholds)
 

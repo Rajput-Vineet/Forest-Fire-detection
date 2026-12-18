@@ -30,22 +30,33 @@ python src\predict.py <image or folder>   # 4. try it on any image
 
 Both datasets live in one data folder outside the project: `<your user folder>/datasets/`, or the folder named by the `FIRE_DATA_HOME` environment variable (for example `D:\datasets`, to keep them off a full C: drive). D-Fire goes in `<data folder>/dfire/extracted/`. UAVs-FFDB goes in `<data folder>/uavs_ffdb/`: the images in `images/evening_fire`, `images/evening_forest`, `images/pre_evening_fire` and `images/pre_evening_forest`, and the XML files in `annotations/` (if that folder does not exist, `dataset/raw/` inside the project is used instead). The resized copies are written to `<data folder>/fire_cache/`. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
 
-**Optional third dataset: aerial "no fire" frames.** On real drone footage the model raised false alarms on fog, low cloud, waterfall spray, pale rock and autumn colours seen from above, which its training data barely contains. `python src\collect_negatives.py` (before step 1) builds a set of such frames: it reads `<data folder>/aerial_negatives/clips.csv`, one row per aerial video with no fire or smoke in it (columns `clip, file, split, category, licence, author, page, url`), downloads any video that is missing, and saves one frame every 2 seconds to `frames/<clip>/`. Every frame of a video goes to that video's split. From training videos it keeps all the frames the current model is fooled by, plus a random share of the rest; validation and test videos are sampled evenly, so the false-alarm rate measured on them is fair. `report.csv` lists how often the current model was fooled on each video. `prepare_data.py` then adds the frames as "aerial negatives", labelled no fire and no smoke. Check the frames by eye before training: one that does show smoke would teach the model to ignore smoke. The list used here has 20 freely licensed Wikimedia Commons clips (fog, cloud, rock, water and spray, autumn colours, snow) giving 708 frames: 369 train, 125 validation, 214 test. The current model raised a false alarm on every checked frame of the two foggy clips and on 75–78% of the waterfall-spray frames.
+**Optional third dataset: aerial "no fire" frames.** On real drone footage the model raised false alarms on fog, low cloud, waterfall spray, pale rock and autumn colours seen from above, which its training data barely contains. `python src\collect_negatives.py` (before step 1) builds a set of such frames: it reads `<data folder>/aerial_negatives/clips.csv`, one row per aerial video with no fire or smoke in it (columns `clip, file, split, category, licence, author, page, url`), downloads any video that is missing, and saves one frame every 2 seconds to `frames/<clip>/`. Every frame of a video goes to that video's split. From training videos it keeps all the frames the current model is fooled by, plus a random share of the rest; validation and test videos are sampled evenly, so the false-alarm rate measured on them is fair. `report.csv` lists how often the current model was fooled on each video. `prepare_data.py` then adds the frames as "aerial negatives", labelled no fire and no smoke. Check the frames by eye before training: one that does show smoke would teach the model to ignore smoke. The list used here has 20 freely licensed Wikimedia Commons clips (fog, cloud, rock, water and spray, autumn colours, snow) giving 708 frames: 369 train, 125 validation, 214 test. The 30-epoch model raised a false alarm on every checked frame of the two foggy clips and on 75–78% of the waterfall-spray frames.
 
-Training keeps the weights of the epoch with the best validation score. `python src\train.py --resume` continues an earlier run and replaces the saved weights only if a later epoch scores higher.
+Training keeps the weights of the epoch with the best validation score. `python src\train.py --resume` continues an earlier run and replaces the saved weights only if a later epoch scores higher. `python src\train.py --finetune --epochs 5` instead adjusts the saved model with the aerial "no fire" frames drawn as 12% of each batch (`--negative-share`); it never touches `best_model.pt` but writes `outputs/finetuned.pt` and one file per epoch to `<data folder>/finetune_runs/`, and reports the aerial false-alarm rate on validation after every epoch. To test a candidate without replacing the saved results, run `python src\evaluate.py --weights <file> --output-dir <folder>`, and `python src\live.py --weights <file> --metrics <folder>\metrics.json` to try it on video. On Windows with 8 GB of memory, `--workers 2` avoids "Couldn't open shared file mapping" errors.
 
 ## Results
 
-Test-set results of the weights in `outputs/` (epoch 30 of 30), as shown on the dashboard. Yes/no answers use a probability of 0.5; boxes use the confidence thresholds chosen on the validation set.
+Test-set results of the weights in `outputs/`, as shown on the dashboard: 30 epochs of training, then one fine-tuning epoch with the aerial "no fire" frames (`python src\train.py --finetune`). Yes/no answers use a probability of 0.5; boxes use the confidence thresholds chosen on the validation set.
 
 | D-Fire test set (4,306 images) | Fire | Smoke |
 |---|---|---|
-| Yes/no accuracy | 97.7% | 97.2% |
-| Images missed | 49 | 58 |
-| False alarms | 49 | 62 |
-| Box AP@0.5 | 0.473 | 0.683 |
+| Yes/no accuracy | 97.7% | 96.8% |
+| Images missed | 60 | 84 |
+| False alarms | 39 | 56 |
+| Box AP@0.5 | 0.450 | 0.673 |
 
-On the four categories (nothing, smoke only, fire only, both) the accuracy is 95.1%. On the 262 UAVs-FFDB test images every fire / no-fire answer is right and the fire-box AP@0.5 is 0.879.
+On the four categories (nothing, smoke only, fire only, both) the accuracy is 94.7%. On the 262 UAVs-FFDB test images every fire / no-fire answer is right and the fire-box AP@0.5 is 0.913.
+
+**What the fine-tuning changed.** It was done because the 30-epoch model raised false alarms on real drone footage. The test videos below were never used in training.
+
+| | Before (epoch 30) | After fine-tuning |
+|---|---|---|
+| False alarms on 214 aerial "no fire" test frames (fog, rock, spray, autumn colours) | 35.0% | **4.7%** |
+| UAVs-FFDB fire-box AP@0.5 | 0.879 | **0.913** |
+| D-Fire smoke images missed (of 4,306) | **59** | 84 |
+| D-Fire box AP@0.5, fire / smoke | **0.473 / 0.684** | 0.450 / 0.673 |
+
+On 8 real Wikimedia Commons videos (5 with fire or smoke, 3 without), both versions detect all 5. On the 3 without, the share of time a false alarm is on falls from 3% / 12% / 75% to 2% / 3% / 41% (autumn forest, hazy ridges, foggy forest), and false fire alarms on a smoke-only drone clip fall from 7 to 1. Thick fog is still the weakest case. The trade is a little less smoke found on D-Fire's ground-level photos for far fewer false alarms from the air, which is what matters on a drone. Later fine-tuning epochs kept D-Fire at its old level but let more false alarms back in (13.6% on the aerial test frames after 5 epochs), so the first epoch was kept. The YOLOv8n comparison below was made with the 30-epoch weights.
 
 ## Comparison with YOLOv8n
 

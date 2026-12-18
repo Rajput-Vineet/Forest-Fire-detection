@@ -376,7 +376,7 @@ with performance_tab:
             table = pd.DataFrame(history).rename(columns={
                 "val_accuracy": "Yes/no accuracy", "val_ap_fire": "Fire box AP", "val_ap_smoke": "Smoke box AP",
                 "train_loss": "Training loss", "val_loss": "Validation loss"})
-            marker = (30.5, "fine-tuning with corrected labels") if len(table) > 30 else None
+            marker = (30.5, "fine-tuning with aerial 'no fire' frames") if len(table) > 30 else None
             left, right = st.columns(2, gap="large")
             with left:
                 eyebrow("Validation scores per epoch · higher is better")
@@ -444,10 +444,13 @@ with about_tab:
              "Shows": "surveillance cameras, web photos, wildfire camera networks"},
             {"Dataset": "UAVs-FFDB", "Images": "1,643", "Labels": "fire boxes",
              "Shows": "one forest clearing filmed from a drone"},
+            {"Dataset": "Aerial 'no fire' frames", "Images": "708", "Labels": "no fire, no smoke",
+             "Shows": "fog, cloud, rock, waterfalls, autumn colours from 20 drone videos"},
         ]), hide_index=True, width="stretch")
         st.caption("15,267 images train the model, 3,335 choose the best epoch and the thresholds, and 4,568 "
                    "are kept for the reported results. D-Fire's split comes with the dataset; the drone images are "
-                   "split 70/15/15 in blocks of consecutive frames.")
+                   "split 70/15/15 in blocks of consecutive frames. The aerial frames were added in one last fine-tuning "
+                   "epoch, split by video so the scenes in the test set were never seen.")
     with right:
         st.subheader("From version 1 to version 2")
         st.dataframe(pd.DataFrame([
@@ -464,7 +467,7 @@ with about_tab:
     with left:
         st.subheader("Limitations")
         st.markdown("""
-- No model is right on every photo. Sunsets, fog, clouds and orange lights can cause false alarms.
+- No model is right on every photo. Sunsets, fog, clouds and orange lights can cause false alarms; thick fog seen from a drone is still the hardest case.
 - Very small or distant flames can be missed, and nearby flames are sometimes merged into one box.
 - A fire that fills the whole picture gets few boxes, although the yes/no answer is still right.
 - It analyses single images. It does not track a fire over time or estimate its size.

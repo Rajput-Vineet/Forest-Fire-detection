@@ -17,20 +17,19 @@ from utils import decode
 BOX_COLOURS = {"fire": (230, 30, 30), "smoke": (30, 130, 255)}
 
 
-def load_model():
+def load_model(weights=CHECKPOINT):
     """Build the network and load the trained weights. Uses the GPU if there is one,
     otherwise the CPU (the hosted dashboard runs on CPU)."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = FireNet().to(device)
-    checkpoint = torch.load(CHECKPOINT, map_location=device, weights_only=True)
+    checkpoint = torch.load(weights, map_location=device, weights_only=True)
     model.load_state_dict(checkpoint["model"])
     model.eval()  # switch off dropout and use the stored batch-norm statistics
     return model, device
 
 
-def default_thresholds():
+def default_thresholds(file=OUTPUT_DIR / "metrics.json"):
     """The box-confidence thresholds chosen on the validation set by evaluate.py."""
-    file = OUTPUT_DIR / "metrics.json"
     saved = json.loads(file.read_text()).get("thresholds") if file.exists() else None
     return saved or {name: CONF_THRESHOLD for name in OBJECTS}
 

@@ -1,14 +1,16 @@
 """Step 6: measure the trained model on the test set (images it has never seen).
 
-Run:  python src/evaluate.py
+Run:  python src/evaluate.py      (options: --weights outputs/finetuned.pt --output-dir somewhere)
 
 Results are reported separately for the two datasets, because they test different
 things: D-Fire is varied (many cameras and places), UAVs-FFDB is one site from a drone.
 
 Writes to outputs/: metrics.json, confusion_matrix.png, test_predictions.png
 """
+import argparse
 import json
 import random
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
@@ -61,15 +63,26 @@ def draw_boxes(axis, boxes, colour, style="-"):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--weights", default=str(CHECKPOINT),
+                        help="model file to test (default outputs/best_model.pt)")
+    parser.add_argument("--output-dir", default=str(OUTPUT_DIR),
+                        help="where to write the results (default outputs/); use another "
+                             "folder to test a candidate model without replacing the saved results")
+    parser.add_argument("--workers", type=int, default=WORKERS)
+    args = parser.parse_args()
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    checkpoint = torch.load(CHECKPOINT, map_location=device, weights_only=True)
+    checkpoint = torch.load(args.weights, map_location=device, weights_only=True)
     model = FireNet().to(device)
     model.load_state_dict(checkpoint["model"])
-    print(f"loaded weights from epoch {checkpoint['epoch']}")
+    print(f"loaded {args.weights} (epoch {checkpoint['epoch']})")
 
     def evaluate(split):
         dataset = FireDataset(split)
-        loader = DataLoader(dataset, batch_size=BATCH_SIZE, collate_fn=collate, num_workers=WORKERS)
+        loader = DataLoader(dataset, batch_size=BATCH_SIZE, collate_fn=collate, num_workers=args.workers)
         return dataset, run_model(model, loader, device)
 
     # Pick the box-confidence thresholds on the VALIDATION set (best F1), then use them
@@ -112,7 +125,16 @@ def main():
         "no_fire_images": int((uav & ~truth[:, FIRE]).sum()),
         "smoke_false_alarms": int((uav & ~truth[:, FIRE] & predicted[:, SMOKE]).sum()),
     }
-    (OUTPUT_DIR / "metrics.json").write_text(json.dumps(metrics, indent=1))
+    # ---------------- aerial "no fire" frames (optional third set): every alarm is false
+    aerial = source == "aerial_negative"
+    if aerial.any():
+        metrics["aerial_negatives"] = {
+            "images": int(aerial.sum()),
+            "fire_false_alarms": int((aerial & predicted[:, FIRE]).sum()),
+            "smoke_false_alarms": int((aerial & predicted[:, SMOKE]).sum()),
+            "any_false_alarm": int((aerial & predicted.any(axis=1)).sum()),
+        }
+    (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=1))
 
     for name, key in (("D-Fire", "dfire"), ("UAVs-FFDB", "uav")):
         m = metrics[key]
@@ -131,6 +153,11 @@ def main():
                       f"precision {b['precision']:.3f}  recall {b['recall']:.3f}  ({b['boxes']} true boxes)")
         if key == "uav":
             print(f"smoke wrongly reported on {m['smoke_false_alarms']} of {m['no_fire_images']} no-fire images")
+    if "aerial_negatives" in metrics:
+        m = metrics["aerial_negatives"]
+        print(f"\n===== aerial 'no fire' test frames: {m['images']} images =====")
+        print(f"false alarms: fire {m['fire_false_alarms']}, smoke {m['smoke_false_alarms']}, "
+              f"either {m['any_false_alarm']} ({m['any_false_alarm'] / m['images']:.1%})")
 
     # ---------------- confusion matrix picture (D-Fire)
     figure, axis = plt.subplots(figsize=(6.5, 5.5))
@@ -142,7 +169,7 @@ def main():
         for j in range(4):
             axis.text(j, i, matrix[i, j], ha="center", va="center",
                       color="white" if matrix[i, j] > matrix.max() / 2 else "black")
-    figure.tight_layout(); figure.savefig(OUTPUT_DIR / "confusion_matrix.png", dpi=130)
+    figure.tight_layout(); figure.savefig(out_dir / "confusion_matrix.png", dpi=130)
 
     # ---------------- example predictions
     rng = random.Random(SEED)
@@ -162,8 +189,8 @@ def main():
         axis.set_title(f"true: {CATEGORIES[category]}\npred: {CATEGORIES[guess]}", fontsize=9,
                        color="black" if category == guess else "red")
     figure.suptitle("Dashed green = true box, red = predicted fire, blue = predicted smoke", fontsize=11)
-    figure.tight_layout(); figure.savefig(OUTPUT_DIR / "test_predictions.png", dpi=110)
-    print("\nsaved metrics.json, confusion_matrix.png, test_predictions.png in", OUTPUT_DIR)
+    figure.tight_layout(); figure.savefig(out_dir / "test_predictions.png", dpi=110)
+    print("\nsaved metrics.json, confusion_matrix.png, test_predictions.png in", out_dir)
 
 
 if __name__ == "__main__":
