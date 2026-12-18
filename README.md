@@ -98,6 +98,30 @@ An uploaded or captured image is analysed only after **Run scan** is pressed; pi
 
 It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever a new commit is pushed to GitHub.
 
+## Live video (drone ground station)
+
+`src/live.py` runs the model on live video on the laptop: the drone sends its video, the laptop checks every frame it can, draws the boxes and raises an alarm. It needs OpenCV with window support, which the dashboard does not:
+
+```powershell
+pip install -r requirements-live.txt   # once
+
+python src\live.py                                       # the laptop's webcam
+python src\live.py --source flight.mp4                   # a drone video, played in real time
+python src\live.py --source flight.mp4 --every-frame     # check every frame of a recording, as fast as possible
+python src\live.py --source rtsp://192.168.0.10:8554/live --record   # a live stream, also saved as video
+python src\live.py --source rtsp://... --mavlink udpin:0.0.0.0:14550 --camera-pitch -60   # ...with the drone's GPS
+```
+
+The source is a webcam number, a video file or any stream address FFmpeg can open (`rtsp://`, `rtmp://`, `http://`, `udp://`). In the window: **q** or **Esc** quits, **space** pauses, **s** saves a snapshot. `--no-window` runs without a window and only prints and saves the alarms.
+
+- **No lag.** Frames are read in a background thread and only the newest one is kept. If the model is ever slower than the camera, old frames are skipped instead of queueing up, so the picture stays in step with the drone. A dropped stream is reconnected automatically.
+- **A warning when the video stops.** If no frame arrives for 2 seconds (`--signal-timeout`), for example when the drone flies out of range, the last picture is darkened under an amber **NO VIDEO SIGNAL** banner, so an old "CLEAR" is never taken for the current state. The loss and the return of the video are both written to `alerts.csv`, with the drone's position if it is known.
+- **A steady alarm.** One frame can be wrong, so the alarm goes on when at least 60% of the frames from the last second show fire (or smoke) and goes off when 20% or fewer do. `--alarm-window`, `--alarm-on` and `--alarm-off` change these values.
+- **A record of every alarm.** Each run writes to `outputs/live/<date-time>/`: `alerts.csv` (when each fire or smoke alarm started and ended, its highest score and its length), a picture with boxes from the moment each alarm started, the same frame without boxes in `raw/` (so false alarms can be added to the training data), and with `--record` the annotated video.
+- **Where the fire is.** With `--mavlink`, the drone's position is read from a PX4 or ArduPilot drone over MAVLink (`src/telemetry.py`) and shown at the bottom of the window. Have QGroundControl or Mission Planner forward MAVLink to UDP port 14550 on the laptop and use `--mavlink udpin:0.0.0.0:14550`, or give the telemetry radio's port, e.g. `--mavlink COM5`. Each alarm row in `alerts.csv` then gets the drone's latitude, longitude, height and heading, and an estimate of where on the ground the fire or smoke is: the ray through the centre of its most confident box, followed down to the ground. For that, give the camera's tilt with `--camera-pitch` (-90 = straight down, the default) and its horizontal field of view with `--camera-fov` (default 80°). The estimate assumes flat ground at the take-off height and a gimbal that keeps the camera level, so it gets rougher on hills and for fires far from the drone. DJI drones do not send MAVLink, so with them the position columns stay empty.
+
+Speed, measured on the RTX 2050 laptop with recording on, using a 720p, 30 fps test video made by panning and zooming over the sample images in `samples/` (this tests the speed and the alarm logic, not how well the model does on real drone footage): with the window, 25 frames per second checked and 38 ms from a frame arriving to it being shown; with `--no-window`, all 30 with 23 ms. On the CPU alone (no window): 13 frames per second with 93 ms delay. Frames the model has no time for are skipped, and the alarms come at the same moments (within 0.2 s on the CPU).
+
 ## Files, in the order the data flows through them
 
 | File | What it does |
@@ -112,6 +136,8 @@ It is hosted on Streamlit Community Cloud, which rebuilds automatically whenever
 | `src/evaluate.py` | Test-set metrics, confusion matrix, example predictions. |
 | `src/inference.py` | Back end: load the model, predict one image, draw the result. |
 | `src/predict.py` | Runs the trained model on new images from the terminal. |
+| `src/live.py` | Runs the trained model on live video (webcam, video file or drone stream) with a steady alarm. |
+| `src/telemetry.py` | The drone's GPS position over MAVLink, and the ground position under a box. |
 | `src/charts.py` | The dashboard's interactive charts. |
 | `app.py` | Front end: the Streamlit dashboard. |
 | `experiments/` | The YOLOv8n comparison and the analyses behind it. |

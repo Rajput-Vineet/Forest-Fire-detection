@@ -1,0 +1,6 @@
+# Extra package for the live video detector, src/live.py (not needed by the dashboard).
+# opencv-python, not opencv-python-headless: the headless build cannot open a window.
+-r requirements.txt
+opencv-python
+# Reads the drone's GPS position (--mavlink); only needed with a PX4 or ArduPilot drone.
+pymavlink
