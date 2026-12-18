@@ -21,6 +21,12 @@ UAV_FIRE_FOLDERS = {"pre_evening_fire", "evening_fire"}
 
 # Dataset 2: D-Fire (21,500 varied images, fire and smoke boxes).
 DFIRE_DIR = DATA_HOME / "dfire" / "extracted"
+
+# Dataset 3 (optional): aerial frames with no fire and no smoke but with things that look
+# like them from the air (fog, cloud, pale rock, water, autumn colours), made by
+# collect_negatives.py from the videos listed in clips.csv.
+NEGATIVES_DIR = DATA_HOME / "aerial_negatives"
+NEGATIVES_MANIFEST = NEGATIVES_DIR / "clips.csv"
 # Every image from both datasets is resized once and stored here as a small JPEG.
 CACHE_DIR = DATA_HOME / "fire_cache"
 

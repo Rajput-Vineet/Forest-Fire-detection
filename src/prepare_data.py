@@ -1,10 +1,12 @@
-"""Step 1: read both datasets, resize every image once, and write dataset/splits.json.
+"""Step 1: read the datasets, resize every image once, and write dataset/splits.json.
 
-Two datasets are combined:
+The datasets combined:
   D-Fire     ~21,500 varied images with smoke and fire boxes (YOLO text labels).
              It already comes divided into train / val / test.
   UAVs-FFDB  ~1,600 drone images of one site with fire boxes (Pascal VOC XML).
              We split it ourselves, in blocks of consecutive frames.
+  Aerial negatives (optional): frames from aerial videos with no fire and no smoke,
+             made by collect_negatives.py. Each video goes wholly into one split.
 
 For every image we record
   - where its resized copy is stored
@@ -15,6 +17,7 @@ For every image we record
 
 Run:  python src/prepare_data.py
 """
+import csv
 import json
 import random
 import re
@@ -24,9 +27,9 @@ from multiprocessing import Pool
 
 from PIL import Image
 
-from config import (BLOCK_SIZE, CACHE_DIR, DFIRE_DIR, FIRE, IMG_H, IMG_W, OBJECTS, SEED, SMOKE,
-                    SPLIT_FILE, TRAIN_FRACTION, UAV_ANNOTATIONS, UAV_FIRE_FOLDERS, UAV_IMAGES,
-                    VAL_FRACTION)
+from config import (BLOCK_SIZE, CACHE_DIR, DFIRE_DIR, FIRE, IMG_H, IMG_W, NEGATIVES_DIR,
+                    NEGATIVES_MANIFEST, OBJECTS, SEED, SMOKE, SPLIT_FILE, TRAIN_FRACTION,
+                    UAV_ANNOTATIONS, UAV_FIRE_FOLDERS, UAV_IMAGES, VAL_FRACTION)
 
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".bmp"}
 
@@ -112,6 +115,23 @@ def collect_uav():
     return items
 
 
+def collect_negatives():
+    """Aerial frames with no fire and no smoke, from collect_negatives.py. clips.csv says
+    which split each video belongs to; its frames are in frames/<clip>/. Nothing is
+    returned if that dataset has not been made."""
+    if not NEGATIVES_MANIFEST.exists():
+        return []
+    items = []
+    with NEGATIVES_MANIFEST.open(newline="", encoding="utf-8-sig") as file:  # -sig: skip a byte-order mark
+        for clip in csv.DictReader(file):
+            for image in sorted((NEGATIVES_DIR / "frames" / clip["clip"]).glob("*.jpg")):
+                # Neither fire nor smoke is in these frames, so both answers are known: no.
+                record = {"path": f"{clip['split']}/neg_{image.stem}.jpg", "source": "aerial_negative",
+                          "boxes": [], "smoke_labelled": True}
+                items.append((clip["split"], image, record))
+    return items
+
+
 def resize_and_save(job):
     """Resize one image to 384x288 and store it as a JPEG. Returns False if unreadable."""
     source, destination = job
@@ -125,7 +145,7 @@ def resize_and_save(job):
 
 
 def main():
-    items = collect_dfire() + collect_uav()
+    items = collect_dfire() + collect_uav() + collect_negatives()
     for split in ("train", "val", "test"):
         (CACHE_DIR / split).mkdir(parents=True, exist_ok=True)
     jobs = [(image, CACHE_DIR / record["path"]) for _, image, record in items]
@@ -138,6 +158,7 @@ def main():
     for (split, _, record), ok in zip(items, readable):
         if ok:
             splits[split].append(record)
+    SPLIT_FILE.parent.mkdir(parents=True, exist_ok=True)  # dataset/ is absent when the data lives elsewhere
     SPLIT_FILE.write_text(json.dumps(splits))
 
     def has(record, class_id):
@@ -153,6 +174,7 @@ def main():
         ("UAV images", lambda r: r["source"] == "uav"),
         ("  with fire", lambda r: r["source"] == "uav" and has(r, FIRE)),
         ("  without fire", lambda r: r["source"] == "uav" and not has(r, FIRE)),
+        ("aerial negatives", lambda r: r["source"] == "aerial_negative"),
         ("all images", lambda r: True),
     ]
     for name, test in rows:

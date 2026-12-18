@@ -30,6 +30,8 @@ python src\predict.py <image or folder>   # 4. try it on any image
 
 Both datasets live in one data folder outside the project: `<your user folder>/datasets/`, or the folder named by the `FIRE_DATA_HOME` environment variable (for example `D:\datasets`, to keep them off a full C: drive). D-Fire goes in `<data folder>/dfire/extracted/`. UAVs-FFDB goes in `<data folder>/uavs_ffdb/`: the images in `images/evening_fire`, `images/evening_forest`, `images/pre_evening_fire` and `images/pre_evening_forest`, and the XML files in `annotations/` (if that folder does not exist, `dataset/raw/` inside the project is used instead). The resized copies are written to `<data folder>/fire_cache/`. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
 
+**Optional third dataset: aerial "no fire" frames.** On real drone footage the model raised false alarms on fog, low cloud, waterfall spray, pale rock and autumn colours seen from above, which its training data barely contains. `python src\collect_negatives.py` (before step 1) builds a set of such frames: it reads `<data folder>/aerial_negatives/clips.csv`, one row per aerial video with no fire or smoke in it (columns `clip, file, split, category, licence, author, page, url`), downloads any video that is missing, and saves one frame every 2 seconds to `frames/<clip>/`. Every frame of a video goes to that video's split. From training videos it keeps all the frames the current model is fooled by, plus a random share of the rest; validation and test videos are sampled evenly, so the false-alarm rate measured on them is fair. `report.csv` lists how often the current model was fooled on each video. `prepare_data.py` then adds the frames as "aerial negatives", labelled no fire and no smoke. Check the frames by eye before training: one that does show smoke would teach the model to ignore smoke. The list used here has 20 freely licensed Wikimedia Commons clips (fog, cloud, rock, water and spray, autumn colours, snow) giving 708 frames: 369 train, 125 validation, 214 test. The current model raised a false alarm on every checked frame of the two foggy clips and on 75–78% of the waterfall-spray frames.
+
 Training keeps the weights of the epoch with the best validation score. `python src\train.py --resume` continues an earlier run and replaces the saved weights only if a later epoch scores higher.
 
 ## Results
@@ -135,7 +137,8 @@ python -m pytest tests     # about 15 seconds
 | File | What it does |
 |---|---|
 | `src/config.py` | All settings in one place: paths, image size, epochs, learning rates, loss weights. |
-| `src/prepare_data.py` | Reads both datasets and their two label formats, resizes the images, builds the split. |
+| `src/collect_negatives.py` | Optional: frames with no fire or smoke from aerial videos, to cut false alarms. |
+| `src/prepare_data.py` | Reads the datasets and their label formats, resizes the images, builds the split. |
 | `src/dataset.py` | Applies augmentation and converts boxes into the grid target. |
 | `src/model.py` | The network: pretrained ResNet-18 backbone, classification head, detection head. |
 | `src/loss.py` | The training objective: classification + objectness + box-overlap loss. |
