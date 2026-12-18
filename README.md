@@ -28,7 +28,7 @@ python src\evaluate.py         # 3. score on the test sets
 python src\predict.py <image or folder>   # 4. try it on any image
 ```
 
-`prepare_data.py` expects UAVs-FFDB unzipped into `dataset/raw/`: the images in `images/evening_fire`, `images/evening_forest`, `images/pre_evening_fire` and `images/pre_evening_forest`, and the XML files in `annotations/`. D-Fire goes in `<your user folder>/datasets/dfire/extracted/`; to keep the datasets elsewhere, set the `FIRE_DATA_HOME` environment variable to that folder. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
+Both datasets live in one data folder outside the project: `<your user folder>/datasets/`, or the folder named by the `FIRE_DATA_HOME` environment variable (for example `D:\datasets`, to keep them off a full C: drive). D-Fire goes in `<data folder>/dfire/extracted/`. UAVs-FFDB goes in `<data folder>/uavs_ffdb/`: the images in `images/evening_fire`, `images/evening_forest`, `images/pre_evening_fire` and `images/pre_evening_forest`, and the XML files in `annotations/` (if that folder does not exist, `dataset/raw/` inside the project is used instead). The resized copies are written to `<data folder>/fire_cache/`. Steps 1–3 are only needed to retrain; the trained weights are already in `outputs/`.
 
 Training keeps the weights of the epoch with the best validation score. `python src\train.py --resume` continues an earlier run and replaces the saved weights only if a later epoch scores higher.
 

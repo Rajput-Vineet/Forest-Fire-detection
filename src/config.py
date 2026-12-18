@@ -8,15 +8,18 @@ OUTPUT_DIR = ROOT / "outputs"
 CHECKPOINT = OUTPUT_DIR / "best_model.pt"
 SPLIT_FILE = ROOT / "dataset" / "splits.json"
 
-# Dataset 1: UAVs-FFDB (one site, filmed from a drone, fire boxes only).
-UAV_IMAGES = ROOT / "dataset" / "raw" / "images"
-UAV_ANNOTATIONS = ROOT / "dataset" / "raw" / "annotations"
+# The datasets are large, so they live outside the project folder: in <your user
+# folder>/datasets, or in the folder named by the FIRE_DATA_HOME environment variable.
+DATA_HOME = Path(os.environ.get("FIRE_DATA_HOME", Path.home() / "datasets"))
+
+# Dataset 1: UAVs-FFDB (one site, filmed from a drone, fire boxes only). Read from
+# <data home>/uavs_ffdb/ if that folder exists, otherwise from dataset/raw/ in the project.
+UAV_ROOT = DATA_HOME / "uavs_ffdb" if (DATA_HOME / "uavs_ffdb").is_dir() else ROOT / "dataset" / "raw"
+UAV_IMAGES = UAV_ROOT / "images"
+UAV_ANNOTATIONS = UAV_ROOT / "annotations"
 UAV_FIRE_FOLDERS = {"pre_evening_fire", "evening_fire"}
 
-# Dataset 2: D-Fire (21,500 varied images, fire and smoke boxes). It is large, so it
-# lives outside the project folder, in <your user folder>/datasets, or in the folder
-# named by the FIRE_DATA_HOME environment variable.
-DATA_HOME = Path(os.environ.get("FIRE_DATA_HOME", Path.home() / "datasets"))
+# Dataset 2: D-Fire (21,500 varied images, fire and smoke boxes).
 DFIRE_DIR = DATA_HOME / "dfire" / "extracted"
 # Every image from both datasets is resized once and stored here as a small JPEG.
 CACHE_DIR = DATA_HOME / "fire_cache"
