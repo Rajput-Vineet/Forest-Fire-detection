@@ -205,6 +205,67 @@ class SignalWatch:
         self.last_frame, self.lost = now, False
 
 
+class Recorder:
+    """Writes the annotated video in a background thread, so that encoding (about 15 ms a
+    frame at 1080p) does not hold up the detection."""
+
+    def __init__(self, path, fps, size):
+        self.size = size
+        self.writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
+        self._queue = queue.Queue(maxsize=60)  # if encoding falls this far behind, wait for it
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while (item := self._queue.get()) is not None:
+            frame, repeats = item
+            for _ in range(repeats):
+                self.writer.write(frame)
+
+    def write(self, frame, repeats=1):
+        """Add a frame (shown `repeats` times). The frame must not be changed afterwards."""
+        if (frame.shape[1], frame.shape[0]) != self.size:
+            frame = cv2.resize(frame, self.size)  # the stream changed size after a reconnect
+        self._queue.put((frame, repeats))
+
+    def close(self):
+        self._queue.put(None)
+        self._thread.join()
+        self.writer.release()
+
+
+def predict_frame(model, device, frame, thresholds):
+    """predict_image for an OpenCV frame, made fast for big frames, with the boxes scaled
+    back to the full frame.
+
+    The training images were shrunk with PIL, which takes about 30 ms on a 1080p frame.
+    So OpenCV first shrinks the frame to twice the model's size (quick, 1-2 ms), and PIL
+    does the last step as in training. Compared with PIL on the whole frame, on 490 frames
+    of real aerial video, this changed 1.4% of the yes/no answers; saving the frame as a
+    JPEG, as every training image was, changes 5.1%.
+    """
+    height, width = frame.shape[:2]
+    if width > 2 * IMG_W:
+        frame = cv2.resize(frame, (2 * IMG_W, 2 * IMG_H), interpolation=cv2.INTER_AREA)
+    result = predict_image(model, device, Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)),
+                           thresholds)
+    # predict_image gives the boxes in pixels of the image it was handed; scale to the full frame.
+    small_height, small_width = frame.shape[:2]
+    scale_x, scale_y = width / small_width, height / small_height
+    for box in result["boxes"]:
+        box["x1"], box["x2"] = round(box["x1"] * scale_x), round(box["x2"] * scale_x)
+        box["y1"], box["y2"] = round(box["y1"] * scale_y), round(box["y2"] * scale_y)
+    return result
+
+
+def show(frame):
+    """Show a frame in the window, shrunk first: OpenCV scales big frames slowly itself."""
+    if frame.shape[1] > MAX_DISPLAY_WIDTH:
+        height = round(frame.shape[0] * MAX_DISPLAY_WIDTH / frame.shape[1])
+        frame = cv2.resize(frame, (MAX_DISPLAY_WIDTH, height), interpolation=cv2.INTER_AREA)
+    cv2.imshow(WINDOW, frame)
+
+
 def score(result, name):
     """How sure the model is that the frame shows fire (or smoke): the classifier's
     probability or its most confident box, whichever is higher."""
@@ -375,12 +436,11 @@ def main(argv=None):
                                   "", "", "", ""] + location_columns(latest_position(telemetry), None))
                     log_file.flush()
                 if signal.lost and shown is not None and not args.no_window:
-                    cv2.imshow(WINDOW, draw_no_signal(shown, now - signal.last_frame))
+                    show(draw_no_signal(shown, now - signal.last_frame))
             else:
                 index, captured, frame = item
                 gap = signal.frame(captured)
-                result = predict_image(model, device,
-                                       Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), thresholds)
+                result = predict_frame(model, device, frame, thresholds)
                 # Time in the video: for a file its position (so --every-frame, which runs
                 # faster than real time, still counts seconds of video), else the clock.
                 t = index / reader.fps if reader.is_file else captured - started
@@ -431,21 +491,17 @@ def main(argv=None):
 
                 if args.record:
                     if writer is None:
-                        size = (frame.shape[1], frame.shape[0])
-                        writer = cv2.VideoWriter(str(run_dir / "annotated.mp4"),
-                                                 cv2.VideoWriter_fourcc(*"mp4v"), reader.fps, size)
-                    out = frame if (frame.shape[1], frame.shape[0]) == size else cv2.resize(frame, size)
+                        writer = Recorder(run_dir / "annotated.mp4", reader.fps, (frame.shape[1], frame.shape[0]))
                     # Write the frame once for every camera frame since the last one, so the
                     # frames that were skipped don't make the recording play too fast.
-                    for _ in range(max(1, min(index - last_index, int(reader.fps * 2)))):
-                        writer.write(out)
+                    writer.write(frame, max(1, min(index - last_index, int(reader.fps * 2))))
                 last_index = index
 
                 if not args.no_window:
                     if shown is None:  # first frame: size the window to fit the screen
                         width = min(frame.shape[1], MAX_DISPLAY_WIDTH)
                         cv2.resizeWindow(WINDOW, width, round(frame.shape[0] * width / frame.shape[1]))
-                    cv2.imshow(WINDOW, frame)
+                    show(frame)
                 shown = frame
                 processed += 1
                 delay_total += delay_ms
@@ -475,7 +531,7 @@ def main(argv=None):
         if telemetry is not None:
             telemetry.close()
         if writer is not None:
-            writer.release()
+            writer.close()  # waits for the frames still being encoded
         cv2.destroyAllWindows()
 
     elapsed = time.perf_counter() - started

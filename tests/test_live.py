@@ -1,13 +1,16 @@
 """Tests for live.py: the alarm, the lost-signal watch, the frame reader, and whole runs."""
 import csv
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
 import live
-from live import Alarm, FrameReader, SignalWatch, location_columns, score
+from live import Alarm, FrameReader, Recorder, SignalWatch, location_columns, predict_frame, score
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
 
 def feed(alarm, answers, fps=10, start=0.0):
@@ -113,6 +116,42 @@ def test_reader_every_frame_reads_the_whole_file_in_order(video_file):
 def test_reader_rejects_a_missing_file(tmp_path):
     with pytest.raises(SystemExit):
         FrameReader(str(tmp_path / "missing.mp4"))
+
+
+def test_recorder_writes_every_frame_and_repeat(tmp_path):
+    path = tmp_path / "out.mp4"
+    recorder = Recorder(path, 30, (64, 48))
+    repeats = [1, 2, 1, 3, 1]
+    for i, n in enumerate(repeats):
+        recorder.write(np.full((48, 64, 3), i * 40, np.uint8), n)
+    recorder.write(np.zeros((96, 128, 3), np.uint8))  # a different size is scaled to fit
+    recorder.close()
+    capture = cv2.VideoCapture(str(path))
+    assert int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) == sum(repeats) + 1
+
+
+# ---------------------------------------------------------------- the model on big frames
+
+@pytest.fixture(scope="module")
+def model_and_device():
+    return live.load_model()
+
+
+def test_predict_frame_matches_predict_image_on_a_big_frame(model_and_device):
+    """The fast path (OpenCV shrinks first) gives the same verdict and the boxes in the same
+    places, in full-frame pixels, as running predict_image on the whole 1080p frame."""
+    model, device = model_and_device
+    thresholds = live.default_thresholds()
+    frame = cv2.resize(cv2.imread(str(SAMPLES / "drone_fire_1.jpg")), (1920, 1080))
+    fast = predict_frame(model, device, frame, thresholds)
+    slow = live.predict_image(model, device, live.Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)),
+                              thresholds)
+    assert fast["has_fire"] and slow["has_fire"]
+    assert fast["fire_probability"] == pytest.approx(slow["fire_probability"], abs=0.05)
+    best_fast = next(b for b in fast["boxes"] if b["type"] == "fire")
+    best_slow = next(b for b in slow["boxes"] if b["type"] == "fire")
+    for key in ("x1", "y1", "x2", "y2"):  # within 1% of the frame width
+        assert best_fast[key] == pytest.approx(best_slow[key], abs=20)
 
 
 # ---------------------------------------------------------------- whole runs
