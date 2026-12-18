@@ -4,3 +4,5 @@
 opencv-python
 # Reads the drone's GPS position (--mavlink); only needed with a PX4 or ArduPilot drone.
 pymavlink
+# Runs the tests in tests/.
+pytest

@@ -122,6 +122,14 @@ The source is a webcam number, a video file or any stream address FFmpeg can ope
 
 Speed, measured on the RTX 2050 laptop with recording on, using a 720p, 30 fps test video made by panning and zooming over the sample images in `samples/` (this tests the speed and the alarm logic, not how well the model does on real drone footage): with the window, 25 frames per second checked and 38 ms from a frame arriving to it being shown; with `--no-window`, all 30 with 23 ms. On the CPU alone (no window): 13 frames per second with 93 ms delay. Frames the model has no time for are skipped, and the alarms come at the same moments (within 0.2 s on the CPU).
 
+### Tests
+
+```powershell
+python -m pytest tests     # about 15 seconds
+```
+
+`tests/test_live.py` checks the alarm (one odd frame does not raise it, a steady fire does, it clears within a second), the lost-video warning, the frame reader on a real video file, a whole run on a simulated drone stream that stops for a second, and that a wrong `--mavlink` port stops the run cleanly. `tests/test_telemetry.py` checks the ground-position estimate against cases worked out by hand, and reading positions from a simulated drone over MAVLink.
+
 ## Files, in the order the data flows through them
 
 | File | What it does |
@@ -138,6 +146,7 @@ Speed, measured on the RTX 2050 laptop with recording on, using a 720p, 30 fps t
 | `src/predict.py` | Runs the trained model on new images from the terminal. |
 | `src/live.py` | Runs the trained model on live video (webcam, video file or drone stream) with a steady alarm. |
 | `src/telemetry.py` | The drone's GPS position over MAVLink, and the ground position under a box. |
+| `tests/` | Tests for the live detector and the GPS code. |
 | `src/charts.py` | The dashboard's interactive charts. |
 | `app.py` | Front end: the Streamlit dashboard. |
 | `experiments/` | The YOLOv8n comparison and the analyses behind it. |
